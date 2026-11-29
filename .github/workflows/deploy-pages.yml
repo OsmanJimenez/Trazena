@@ -27,15 +27,20 @@ jobs:
       - name: Prepare production environment file
         env:
           TRAZENA_API_URL: ${{ vars.TRAZENA_API_URL || 'https://trazena-api.osmanjimenez.dev' }}
+          IDENTRA_API_URL: ${{ vars.IDENTRA_API_URL || 'https://identra-api.osmanjimenez.dev' }}
         run: |
           cat <<EOF > apps/web/src/environments/environment.prod.ts
           export interface AppEnvironment {
             production: boolean;
             apiUrl: string;
+            identraUrl: string;
+            identraClientId: string;
           }
           export const environment: AppEnvironment = {
             production: true,
             apiUrl: '${TRAZENA_API_URL}',
+            identraUrl: '${IDENTRA_API_URL}',
+            identraClientId: 'trazena-web',
           };
           EOF
       - run: npm run build:shared
