@@ -2,161 +2,124 @@ import type { Context, Next } from 'hono';
 import type { UserProfile } from '@trazena/shared';
 import type { AppContext } from '../env.js';
 
-interface SessionJwtPayload {
+interface IdentraAccessTokenClaims {
   iss: string;
   sub: string;
-  email: string;
-  name: string;
+  aud: string | string[];
   iat: number;
+  nbf?: number;
   exp: number;
+  jti: string;
+  sid: string;
+  client_id: string;
+  scope: string;
 }
 
-const JWT_ISSUER = 'trazena-api';
-const SESSION_TTL_SECONDS = 60 * 60 * 24 * 30; // 30 days
-
-function bytesToBase64Url(bytes: Uint8Array): string {
-  let binary = '';
-  for (let i = 0; i < bytes.length; i++) {
-    binary += String.fromCharCode(bytes[i]);
-  }
-  return btoa(binary).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/g, '');
+interface PublicEd25519Jwk {
+  kty: string;
+  crv: string;
+  x: string;
+  kid: string;
+  alg?: string;
+  use?: string;
 }
 
-function base64UrlToBytes(value: string): Uint8Array {
+const JWKS_CACHE_TTL_MS = 5 * 60 * 1000;
+const JWKS_REFRESH_COOLDOWN_MS = 10 * 1000;
+const REQUIRED_SCOPE = 'trazena:access';
+
+let jwksCache: { url: string; keys: Map<string, CryptoKey>; fetchedAtMs: number } | null = null;
+let lastJwksAttemptMs = 0;
+
+function base64UrlToBytes(value: string): Uint8Array<ArrayBuffer> {
   const padded = value.replace(/-/g, '+').replace(/_/g, '/');
   const padLen = (4 - (padded.length % 4)) % 4;
   const binary = atob(padded + '='.repeat(padLen));
-  const bytes = new Uint8Array(binary.length);
+  const bytes = new Uint8Array(new ArrayBuffer(binary.length));
   for (let i = 0; i < binary.length; i++) {
     bytes[i] = binary.charCodeAt(i);
   }
   return bytes;
 }
 
-function hexToBytes(hex: string): Uint8Array {
-  const clean = hex.trim();
-  const out = new Uint8Array(clean.length / 2);
-  for (let i = 0; i < out.length; i++) {
-    out[i] = Number.parseInt(clean.slice(i * 2, i * 2 + 2), 16);
+async function fetchJwksKeys(jwksUrl: string): Promise<Map<string, CryptoKey>> {
+  lastJwksAttemptMs = Date.now();
+  const res = await fetch(jwksUrl, { headers: { Accept: 'application/json' } });
+  if (!res.ok) throw new Error(`JWKS fetch failed (${res.status}).`);
+  const body = (await res.json()) as { keys?: PublicEd25519Jwk[] };
+  if (!body || !Array.isArray(body.keys)) throw new Error('Invalid JWKS response.');
+
+  const map = new Map<string, CryptoKey>();
+  for (const jwk of body.keys) {
+    if (jwk.kty === 'OKP' && jwk.crv === 'Ed25519' && jwk.kid && (!jwk.alg || jwk.alg === 'EdDSA')) {
+      const key = await crypto.subtle.importKey('jwk', jwk, { name: 'Ed25519' }, false, ['verify']);
+      map.set(jwk.kid, key);
+    }
   }
-  return out;
+  jwksCache = { url: jwksUrl, keys: map, fetchedAtMs: Date.now() };
+  return map;
 }
 
-function constantTimeEqual(a: Uint8Array, b: Uint8Array): boolean {
-  if (a.length !== b.length) return false;
-  let diff = 0;
-  for (let i = 0; i < a.length; i++) {
-    diff |= a[i] ^ b[i];
+async function resolvePublicKey(jwksUrl: string, kid: string): Promise<CryptoKey | null> {
+  const now = Date.now();
+  if (jwksCache && jwksCache.url === jwksUrl && now - jwksCache.fetchedAtMs < JWKS_CACHE_TTL_MS) {
+    const hit = jwksCache.keys.get(kid);
+    if (hit) return hit;
+    if (now - lastJwksAttemptMs < JWKS_REFRESH_COOLDOWN_MS) return null;
   }
-  return diff === 0;
+  const fresh = await fetchJwksKeys(jwksUrl);
+  return fresh.get(kid) ?? null;
 }
 
 /**
- * Verifies a plaintext password against a stored `pbkdf2$<iterations>$<saltHex>$<hashHex>` secret
- * using Web Crypto PBKDF2-SHA256 in constant time.
+ * Verifica un Access Token Ed25519 (`EdDSA`, `typ: at+jwt`) emitido por Identra
+ * usando únicamente configuración pública (JWKS, issuer, audience). Sin secretos compartidos.
  */
-export async function verifyPbkdf2Password(
-  password: string,
-  storedHash: string,
-): Promise<boolean> {
-  const parts = storedHash.trim().split('$');
-  if (parts.length !== 4 || parts[0] !== 'pbkdf2') return false;
-  const iterations = Number.parseInt(parts[1], 10);
-  if (!Number.isFinite(iterations) || iterations < 10_000) return false;
-
-  const salt = hexToBytes(parts[2]);
-  const expected = hexToBytes(parts[3]);
-  const keyMaterial = await crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(password),
-    'PBKDF2',
-    false,
-    ['deriveBits'],
-  );
-  const derivedBits = await crypto.subtle.deriveBits(
-    {
-      name: 'PBKDF2',
-      salt: salt.buffer as ArrayBuffer,
-      iterations,
-      hash: 'SHA-256',
-    },
-    keyMaterial,
-    expected.length * 8,
-  );
-  return constantTimeEqual(new Uint8Array(derivedBits), expected);
-}
-
-async function importHmacKey(secret: string): Promise<CryptoKey> {
-  return crypto.subtle.importKey(
-    'raw',
-    new TextEncoder().encode(secret),
-    { name: 'HMAC', hash: 'SHA-256' },
-    false,
-    ['sign', 'verify'],
-  );
-}
-
-export async function signSessionJwt(
-  identity: { sub: string; email: string; name: string },
-  secret: string,
-): Promise<{ token: string; expiresAt: string }> {
-  const now = Math.floor(Date.now() / 1000);
-  const exp = now + SESSION_TTL_SECONDS;
-  const header = bytesToBase64Url(
-    new TextEncoder().encode(JSON.stringify({ alg: 'HS256', typ: 'JWT' })),
-  );
-  const payload = bytesToBase64Url(
-    new TextEncoder().encode(
-      JSON.stringify({
-        iss: JWT_ISSUER,
-        sub: identity.sub,
-        email: identity.email,
-        name: identity.name,
-        iat: now,
-        exp,
-      } satisfies SessionJwtPayload),
-    ),
-  );
-  const signingInput = `${header}.${payload}`;
-  const key = await importHmacKey(secret);
-  const sig = await crypto.subtle.sign(
-    'HMAC',
-    key,
-    new TextEncoder().encode(signingInput),
-  );
-  const token = `${signingInput}.${bytesToBase64Url(new Uint8Array(sig))}`;
-  return { token, expiresAt: new Date(exp * 1000).toISOString() };
-}
-
-export async function verifySessionJwt(
+export async function verifyIdentraAccessToken(
   token: string,
-  secret: string,
-): Promise<SessionJwtPayload> {
+  config: { issuer: string; jwksUrl: string; audience: string },
+): Promise<IdentraAccessTokenClaims> {
   const parts = token.split('.');
-  if (parts.length !== 3) throw new Error('Malformed JWT');
+  if (parts.length !== 3) throw new Error('Malformed JWT.');
   const [headerPart, payloadPart, sigPart] = parts;
+  if (!headerPart || !payloadPart || !sigPart) throw new Error('Malformed JWT.');
+
   const header = JSON.parse(new TextDecoder().decode(base64UrlToBytes(headerPart))) as {
     alg?: string;
+    typ?: string;
+    kid?: string;
   };
-  if (header.alg !== 'HS256') throw new Error('Unsupported JWT algorithm');
+  if (header.alg !== 'EdDSA') throw new Error('Unsupported JWT algorithm.');
+  if (header.typ !== 'at+jwt') throw new Error('Invalid token type.');
+  if (!header.kid) throw new Error('Missing key identifier (kid).');
 
-  const key = await importHmacKey(secret);
+  const publicKey = await resolvePublicKey(config.jwksUrl, header.kid);
+  if (!publicKey) throw new Error('Unknown or retired signing key.');
+
   const sigBytes = base64UrlToBytes(sigPart);
-  const valid = await crypto.subtle.verify(
-    'HMAC',
-    key,
-    sigBytes.buffer as ArrayBuffer,
-    new TextEncoder().encode(`${headerPart}.${payloadPart}`),
-  );
-  if (!valid) throw new Error('Invalid JWT signature');
+  const signingInput = new TextEncoder().encode(`${headerPart}.${payloadPart}`);
+  const valid = await crypto.subtle.verify('Ed25519', publicKey, sigBytes, signingInput);
+  if (!valid) throw new Error('Invalid JWT signature.');
 
-  const payload = JSON.parse(
+  const claims = JSON.parse(
     new TextDecoder().decode(base64UrlToBytes(payloadPart)),
-  ) as SessionJwtPayload;
-  const now = Math.floor(Date.now() / 1000);
-  if (payload.iss !== JWT_ISSUER) throw new Error('Invalid token issuer');
-  if (typeof payload.exp !== 'number' || payload.exp <= now) throw new Error('Token expired');
-  return payload;
+  ) as IdentraAccessTokenClaims;
+
+  const nowSec = Math.floor(Date.now() / 1000);
+  const expectedIssuer = config.issuer.replace(/\/+$/, '');
+  if (claims.iss !== expectedIssuer) throw new Error('Invalid token issuer.');
+  const audiences = Array.isArray(claims.aud) ? claims.aud : [claims.aud];
+  if (!audiences.includes(config.audience)) throw new Error('Invalid token audience.');
+  if (typeof claims.exp !== 'number' || claims.exp <= nowSec - 5) throw new Error('Token expired.');
+  if (typeof claims.nbf === 'number' && claims.nbf > nowSec + 5) {
+    throw new Error('Token not yet valid.');
+  }
+  const scopes = (claims.scope ?? '').trim().split(/\s+/).filter(Boolean);
+  if (!scopes.includes(REQUIRED_SCOPE)) {
+    throw new Error(`Missing required scope: ${REQUIRED_SCOPE}.`);
+  }
+
+  return claims;
 }
 
 export async function resolveOrProvisionUser(
@@ -253,50 +216,49 @@ export async function authMiddleware(
     );
   }
 
-  try {
-    if (c.env.DEV_AUTH_EMAIL && token === 'dev-local-token') {
-      const user = await resolveOrProvisionUser(c.env.DB, {
-        subjectUid: `dev:${c.env.DEV_AUTH_EMAIL}`,
-        email: c.env.DEV_AUTH_EMAIL,
-        displayName: 'Local Developer',
-        avatarUrl: null,
-      });
-      c.set('user', user);
-      await next();
-      return;
-    }
+  // Local-only dev bypass (only when explicitly configured in `.dev.vars`)
+  if (token === 'dev-local-token' && c.env.DEV_AUTH_EMAIL) {
+    const devUser = await resolveOrProvisionUser(c.env.DB, {
+      subjectUid: 'dev-local-uid',
+      email: c.env.DEV_AUTH_EMAIL,
+      displayName: 'Local Developer',
+      avatarUrl: null,
+    });
+    c.set('user', devUser);
+    await next();
+    return;
+  }
 
-    const secret = c.env.AUTH_JWT_SECRET;
-    const ownerEmail = (c.env.OWNER_EMAIL ?? '').trim().toLowerCase();
-    if (!secret || !ownerEmail) {
-      return c.json(
-        {
-          error: {
-            code: 'SERVER_MISCONFIGURED',
-            message: 'Worker auth secrets (AUTH_JWT_SECRET / OWNER_EMAIL) are not configured.',
-          },
+  const issuer = (c.env.IDENTRA_ISSUER ?? '').trim();
+  const jwksUrl = (c.env.IDENTRA_JWKS_URL ?? '').trim();
+  const audience = (c.env.IDENTRA_AUDIENCE ?? '').trim();
+  if (!issuer || !jwksUrl || !audience) {
+    return c.json(
+      {
+        error: {
+          code: 'SERVER_MISCONFIGURED',
+          message: 'Identra public config (IDENTRA_ISSUER / IDENTRA_JWKS_URL / IDENTRA_AUDIENCE) is missing.',
         },
-        500,
-      );
-    }
+      },
+      500,
+    );
+  }
 
-    const payload = await verifySessionJwt(token, secret);
-    if (payload.email.trim().toLowerCase() !== ownerEmail) {
-      return c.json({ error: { code: 'FORBIDDEN', message: 'Unauthorized account.' } }, 403);
-    }
+  try {
+    const claims = await verifyIdentraAccessToken(token, { issuer, jwksUrl, audience });
+    const ownerEmail = (c.env.OWNER_EMAIL ?? `${claims.sub}@identra.local`).trim().toLowerCase();
 
     const user = await resolveOrProvisionUser(c.env.DB, {
-      subjectUid: payload.sub,
+      subjectUid: claims.sub,
       email: ownerEmail,
-      displayName: payload.name || ownerEmail.split('@')[0],
+      displayName: ownerEmail.split('@')[0] || 'Propietario',
       avatarUrl: null,
     });
 
     c.set('user', user);
     await next();
   } catch (error) {
-    const message =
-      error instanceof Error ? error.message : 'Invalid authentication token.';
+    const message = error instanceof Error ? error.message : 'Invalid authentication token.';
     return c.json({ error: { code: 'UNAUTHORIZED', message } }, 401);
   }
 }

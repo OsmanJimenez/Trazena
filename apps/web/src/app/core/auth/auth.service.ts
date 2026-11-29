@@ -8,11 +8,24 @@ export interface SessionUser {
   email: string;
   displayName: string;
   mode: 'remote' | 'local';
-  token?: string;
   expiresAt?: string;
 }
 
+interface IdentraTokenResponse {
+  accessToken: string;
+  expiresAt: string;
+  sessionId: string;
+  identity: {
+    id: string;
+    username: string;
+    displayName: string;
+    email: string | null;
+  };
+}
+
 const LOCAL_SESSION_KEY = 'trazena_local_session';
+const DEVICE_KEY_META = 'trazena_device_key';
+const CLIENT_HEADER = 'X-Identra-Client';
 
 @Injectable({ providedIn: 'root' })
 export class AuthService {
@@ -23,13 +36,18 @@ export class AuthService {
   private readonly _ready = signal(false);
   private readonly _error = signal<string | null>(null);
 
+  /** Access token JWT mantenido únicamente en memoria (nunca en localStorage ni IndexedDB). */
+  private accessToken: string | null = null;
+  private accessTokenExpiresAtMs = 0;
+  private inflightRefresh: Promise<string | null> | null = null;
+
   readonly user = this._user.asReadonly();
   readonly ready = this._ready.asReadonly();
   readonly error = this._error.asReadonly();
   readonly isAuthenticated = computed(() => this._user() !== null);
   readonly isRemoteApiEnabled = Boolean(environment.apiUrl?.trim());
   readonly canSyncRemote = computed(
-    () => this.isRemoteApiEnabled && this._user()?.mode === 'remote' && Boolean(this._user()?.token),
+    () => this.isRemoteApiEnabled && this._user()?.mode === 'remote',
   );
   readonly isFirebaseConfigured = false;
 
@@ -44,11 +62,10 @@ export class AuthService {
         LOCAL_SESSION_KEY,
       );
       if (stored?.value) {
-        const exp = stored.value.expiresAt ? Date.parse(stored.value.expiresAt) : null;
-        if (!exp || exp > Date.now()) {
-          this._user.set(stored.value);
-        } else {
-          await this.idb.delete('meta', LOCAL_SESSION_KEY);
+        this._user.set(stored.value);
+        // Si es sesión remota y hay red, intentar renovación silenciosa vía cookie HttpOnly de Identra
+        if (stored.value.mode === 'remote' && navigator.onLine) {
+          await this.refreshAccessToken().catch(() => null);
         }
       }
       this._ready.set(true);
@@ -57,69 +74,146 @@ export class AuthService {
     return this.initPromise;
   }
 
-  async login(email: string, password: string): Promise<void> {
-    this._error.set(null);
-    const trimmedEmail = email.trim().toLowerCase();
+  private async getOrCreateDeviceKey(): Promise<string> {
+    const existing = await this.idb.getByKey<{ key: string; value: string }>(
+      'meta',
+      DEVICE_KEY_META,
+    );
+    if (existing?.value) return existing.value;
+    const created = `trazena-${crypto.randomUUID()}`;
+    await this.idb.put('meta', { key: DEVICE_KEY_META, value: created });
+    return created;
+  }
 
-    if (!trimmedEmail || !trimmedEmail.includes('@') || password.length < 4) {
-      const msg = 'Ingresa un correo válido y una contraseña de al menos 4 caracteres.';
+  async login(identifier: string, password: string): Promise<void> {
+    this._error.set(null);
+    const trimmed = identifier.trim().toLowerCase();
+
+    if (!trimmed || password.length < 4) {
+      const msg = 'Ingresa tu usuario/correo y contraseña.';
       this._error.set(msg);
       throw new Error(msg);
     }
 
-    const apiUrl = environment.apiUrl?.trim().replace(/\/+$/, '');
-    if (apiUrl && navigator.onLine) {
-      try {
-        const res = await fetch(`${apiUrl}/api/auth/login`, {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ email: trimmedEmail, password }),
-        });
-        const data = (await res.json().catch(() => ({}))) as {
-          mode?: 'remote' | 'local_only';
-          token?: string;
-          expiresAt?: string;
-          user?: { uid: string; email: string; displayName: string };
-          error?: { message?: string };
-        };
+    const identraUrl = environment.identraUrl?.trim().replace(/\/+$/, '');
+    const clientId = environment.identraClientId || 'trazena-web';
 
-        if (res.ok && data.mode === 'remote' && data.token && data.user) {
+    if (identraUrl && navigator.onLine) {
+      try {
+        const deviceKey = await this.getOrCreateDeviceKey();
+        const res = await fetch(`${identraUrl}/api/v1/auth/login`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            [CLIENT_HEADER]: clientId,
+          },
+          body: JSON.stringify({
+            clientId,
+            identifier: trimmed,
+            password,
+            scope: 'profile trazena:access identra:self',
+            device: { key: deviceKey, name: 'Trazena Web', platform: 'web' },
+          }),
+        });
+
+        if (res.ok) {
+          const data = (await res.json()) as IdentraTokenResponse;
+          this.accessToken = data.accessToken;
+          this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+
           const session: SessionUser = {
-            uid: data.user.uid,
-            email: data.user.email,
-            displayName: data.user.displayName,
+            uid: data.identity.id,
+            email: data.identity.email ?? trimmed,
+            displayName: data.identity.displayName || data.identity.username,
             mode: 'remote',
-            token: data.token,
             expiresAt: data.expiresAt,
           };
           await this.idb.put('meta', { key: LOCAL_SESSION_KEY, value: session });
           this._user.set(session);
           return;
         }
-        // Invalid credentials (401) or non-owner email (local_only) fall through cleanly
-        // to an isolated Local IndexedDB Vault with zero remote D1 access.
+        // Credenciales no autorizadas en Identra (401/403) caen de forma segura al Local Vault IndexedDB.
       } catch {
-        // Network unreachable: allow offline Local Vault access
+        // Sin red: permite acceso offline al Local Vault sin borrar datos locales.
       }
     }
 
+    this.accessToken = null;
+    this.accessTokenExpiresAtMs = 0;
     const session: SessionUser = {
-      uid: `local:${trimmedEmail}`,
-      email: trimmedEmail,
-      displayName: trimmedEmail.split('@')[0] || 'Usuario',
+      uid: `local:${trimmed}`,
+      email: trimmed,
+      displayName: trimmed.split('@')[0] || 'Usuario',
       mode: 'local',
     };
     await this.idb.put('meta', { key: LOCAL_SESSION_KEY, value: session });
     this._user.set(session);
   }
 
+  private async refreshAccessToken(): Promise<string | null> {
+    if (this.inflightRefresh) return this.inflightRefresh;
+
+    const identraUrl = environment.identraUrl?.trim().replace(/\/+$/, '');
+    const clientId = environment.identraClientId || 'trazena-web';
+    if (!identraUrl || !navigator.onLine) return this.accessToken;
+
+    this.inflightRefresh = (async () => {
+      try {
+        const res = await fetch(`${identraUrl}/api/v1/auth/refresh`, {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            [CLIENT_HEADER]: clientId,
+          },
+          body: JSON.stringify({ clientId }),
+        });
+        if (!res.ok) {
+          this.accessToken = null;
+          this.accessTokenExpiresAtMs = 0;
+          return null;
+        }
+        const data = (await res.json()) as IdentraTokenResponse;
+        this.accessToken = data.accessToken;
+        this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+        return data.accessToken;
+      } catch {
+        // Modo offline-first: conservar datos locales y sesión en IndexedDB.
+        return this.accessToken;
+      }
+    })();
+
+    try {
+      return await this.inflightRefresh;
+    } finally {
+      this.inflightRefresh = null;
+    }
+  }
+
   async sendPasswordReset(_email: string): Promise<void> {
     throw new Error(
-      'Trazena utiliza acceso privado de propietario único en Cloudflare Workers. Para cambiar la contraseña, actualiza el secreto OWNER_PASSWORD_HASH en Cloudflare.',
+      'Trazena utiliza identidad centralizada en Identra. Para cambiar tu contraseña, usa la CLI administrativa de Identra (`npm run cli -- users reset-password`).',
     );
   }
 
   async logout(): Promise<void> {
+    const identraUrl = environment.identraUrl?.trim().replace(/\/+$/, '');
+    const clientId = environment.identraClientId || 'trazena-web';
+    if (identraUrl && this._user()?.mode === 'remote' && navigator.onLine) {
+      await fetch(`${identraUrl}/api/v1/auth/logout`, {
+        method: 'POST',
+        credentials: 'include',
+        headers: {
+          'Content-Type': 'application/json',
+          [CLIENT_HEADER]: clientId,
+        },
+        body: JSON.stringify({ clientId }),
+      }).catch(() => undefined);
+    }
+
+    this.accessToken = null;
+    this.accessTokenExpiresAtMs = 0;
     await this.idb.delete('meta', LOCAL_SESSION_KEY);
     this._user.set(null);
     await this.router.navigate(['/login']);
@@ -127,7 +221,10 @@ export class AuthService {
 
   async getIdToken(): Promise<string | null> {
     const u = this._user();
-    if (!u || u.mode !== 'remote' || !u.token) return null;
-    return u.token;
+    if (!u || u.mode !== 'remote') return null;
+    if (this.accessToken && this.accessTokenExpiresAtMs - Date.now() > 60_000) {
+      return this.accessToken;
+    }
+    return this.refreshAccessToken();
   }
 }

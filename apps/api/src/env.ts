@@ -2,12 +2,14 @@ import type { UserProfile } from '@trazena/shared';
 
 export interface WorkerEnv {
   DB: D1Database;
-  /** Single authorized owner email (configured in wrangler vars). */
-  OWNER_EMAIL: string;
-  /** PBKDF2-SHA256 hash stored as Cloudflare Worker Secret (`pbkdf2$100000$<saltHex>$<hashHex>`). */
-  OWNER_PASSWORD_HASH: string;
-  /** 256-bit random HMAC secret stored as Cloudflare Worker Secret for HS256 session JWTs. */
-  AUTH_JWT_SECRET: string;
+  /** Emisor público de Identra (`https://identra-api.osmanjimenez.dev`). */
+  IDENTRA_ISSUER: string;
+  /** URL pública JWKS de Identra (`https://identra-api.osmanjimenez.dev/.well-known/jwks.json`). */
+  IDENTRA_JWKS_URL: string;
+  /** Audiencia requerida para esta API (`trazena-api`). */
+  IDENTRA_AUDIENCE: string;
+  /** Correo del propietario en trazena-db para mapear la fila existente. */
+  OWNER_EMAIL?: string;
   ALLOWED_ORIGINS?: string;
   /**
    * Optional local-only dev bypass (must never be set in production).

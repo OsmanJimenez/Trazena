@@ -10,5 +10,8 @@ database_id = "REPLACE_WITH_YOUR_D1_DATABASE_ID"
 migrations_dir = "migrations"
 
 [vars]
-FIREBASE_PROJECT_ID = "REPLACE_WITH_YOUR_FIREBASE_PROJECT_ID"
-ALLOWED_ORIGINS = "http://localhost:4200,https://osmanjimenez.github.io"
+OWNER_EMAIL = "REPLACE_WITH_OWNER_EMAIL"
+IDENTRA_ISSUER = "https://identra-api.osmanjimenez.dev"
+IDENTRA_JWKS_URL = "https://identra-api.osmanjimenez.dev/.well-known/jwks.json"
+IDENTRA_AUDIENCE = "trazena-api"
+ALLOWED_ORIGINS = "http://localhost:4315,https://trazena.osmanjimenez.dev"
