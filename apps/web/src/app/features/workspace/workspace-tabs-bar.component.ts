@@ -9,7 +9,7 @@ import { WorkspaceTabsService } from '../../core/workspace/workspace-tabs.servic
   imports: [AtralumeIcon],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    @if (tabs.leftTabs().length > 0) {
+    @if (tabs.leftTabs().length > 1 || tabs.splitEnabled()) {
       <div class="tabs-bar" role="tablist" aria-label="Pestañas de documentos abiertos">
         <div class="tabs-scroll">
           @for (tab of tabs.leftTabs(); track tab.id; let idx = $index) {

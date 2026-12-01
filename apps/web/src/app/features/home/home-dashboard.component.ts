@@ -295,7 +295,7 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
     </div>
   `,
   styles: `
-    .dashboard { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.75rem; }
+    .dashboard { max-width: min(100%, 1160px); margin: 0 auto; display: flex; flex-direction: column; gap: 1.5rem; }
     .dash-header {
       display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem;
       h1 { margin: 0; font-size: clamp(1.45rem, 2.5vw, 1.85rem); font-weight: 750; letter-spacing: -0.03em; }

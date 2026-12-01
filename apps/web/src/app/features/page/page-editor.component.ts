@@ -49,6 +49,13 @@ import {
 import { hydrateMermaidDiagrams, renderSafeMarkdown } from '../../core/utils/markdown.util';
 import { isNotionHtml, normalizePastedHtml } from '../../core/utils/notion-paste.util';
 import { WorkspaceTabsService } from '../../core/workspace/workspace-tabs.service';
+import {
+  PageEditorToolbarComponent,
+  type EditSubMode,
+  type FormatCommand,
+  type SourceSnippetKind,
+  type TableCommand,
+} from './page-editor-toolbar.component';
 
 interface MarkdownStorage {
   markdown?: {
@@ -71,8 +78,6 @@ interface LinkPreviewCard {
   exists: boolean;
 }
 
-type EditorViewMode = 'visual' | 'source' | 'preview';
-
 const lowlight = createLowlight(common);
 
 const SLASH_COMMANDS: readonly SlashCommandItem[] = [
@@ -90,10 +95,15 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 @Component({
   selector: 'trz-page-editor',
   standalone: true,
-  imports: [FormsModule, AtralumeButton, AtralumeIcon],
+  imports: [FormsModule, AtralumeButton, AtralumeIcon, PageEditorToolbarComponent],
   changeDetection: ChangeDetectionStrategy.OnPush,
   template: `
-    <section class="notion-editor-shell">
+    <section
+      class="notion-editor-shell"
+      [class.is-editing]="editing()"
+      [class.is-wide]="wideMode()"
+      [class.has-kb]="keyboardInset() > 0"
+    >
       @if (recoverableDraft(); as draft) {
         <div class="draft-banner" role="status">
           <div>
@@ -111,76 +121,33 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         </div>
       }
 
-      <div class="editor-bar" role="toolbar" aria-label="Formato y modos del documento">
-        <div class="mode-switch" role="group" aria-label="Modo de edición">
-          <button type="button" class="mode-btn" [class.active]="mode() === 'visual'" (click)="setMode('visual')">
-            Visual
-          </button>
-          <button type="button" class="mode-btn" [class.active]="mode() === 'source'" (click)="setMode('source')">
-            Markdown
-          </button>
-          <button type="button" class="mode-btn" [class.active]="mode() === 'preview'" (click)="setMode('preview')">
-            Vista previa
-          </button>
-        </div>
+      @if (editing()) {
+        <trz-page-editor-toolbar
+          [subMode]="subMode()"
+          [saveStatus]="store.saveStatus()"
+          [statusLabel]="statusLabel()"
+          [findOpen]="findBarOpen()"
+          [slashOpen]="slashMenuOpen()"
+          [keyboardInset]="keyboardInset()"
+          [activeStates]="activeFormatStates()"
+          (subModeChange)="setSubMode($event)"
+          (undo)="undo()"
+          (redo)="redo()"
+          (heading)="toggleHeading($event)"
+          (format)="cmd($event)"
+          (tableOp)="tableOp($event)"
+          (insertTable)="insertTable()"
+          (link)="setLink()"
+          (internalLink)="insertInternalLink()"
+          (toggleSlash)="slashMenuOpen.update(v => !v)"
+          (toggleFind)="findBarOpen.update(v => !v)"
+          (extractSelection)="extractSelection()"
+          (mergePage)="mergeWithAnother()"
+          (sourceSnippet)="insertSourceSnippet($event)"
+        />
+      }
 
-        <div class="bar-controls">
-          @if (mode() === 'visual') {
-            <button type="button" class="fmt-btn" title="Deshacer (Ctrl+Z)" (click)="undo()">↶</button>
-            <button type="button" class="fmt-btn" title="Rehacer (Ctrl+Y)" (click)="redo()">↷</button>
-            <span class="bar-sep"></span>
-            <button type="button" class="fmt-btn" [class.active]="isActive('heading', { level: 1 })" title="Título 1 (# )" (click)="toggleHeading(1)">H1</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('heading', { level: 2 })" title="Título 2 (## )" (click)="toggleHeading(2)">H2</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('heading', { level: 3 })" title="Título 3 (### )" (click)="toggleHeading(3)">H3</button>
-            <span class="bar-sep"></span>
-            <button type="button" class="fmt-btn" [class.active]="isActive('bold')" title="Negrita (Ctrl+B)" (click)="cmd('toggleBold')"><strong>B</strong></button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('italic')" title="Cursiva (Ctrl+I)" (click)="cmd('toggleItalic')"><em>I</em></button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('underline')" title="Subrayado (Ctrl+U)" (click)="cmd('toggleUnderline')"><u>U</u></button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('strike')" title="Tachado" (click)="cmd('toggleStrike')"><s>S</s></button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('highlight')" title="Resaltar texto" (click)="cmd('toggleHighlight')">Resaltar</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('code')" title="Código en línea" (click)="cmd('toggleCode')"><code>&lt;/&gt;</code></button>
-            <span class="bar-sep"></span>
-            <button type="button" class="fmt-btn" [class.active]="isActive('bulletList')" title="Lista" (click)="cmd('toggleBulletList')">• Lista</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('orderedList')" title="Numerada" (click)="cmd('toggleOrderedList')">1. Lista</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('taskList')" title="Checklist" (click)="cmd('toggleTaskList')">☑ Tarea</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('blockquote')" title="Cita" (click)="cmd('toggleBlockquote')">❝</button>
-            <button type="button" class="fmt-btn" [class.active]="isActive('codeBlock')" title="Código" (click)="cmd('toggleCodeBlock')">Código</button>
-            <button type="button" class="fmt-btn" title="Tabla" (click)="insertTable()">Tabla</button>
-            <button type="button" class="fmt-btn" title="Enlace" (click)="setLink()">Enlace</button>
-            <button type="button" class="fmt-btn" title="Enlace interno (trazena://page/id)" (click)="insertInternalLink()">[[Página]]</button>
-            <button type="button" class="fmt-btn" title="Comandos contextuales (/)" (click)="slashMenuOpen.set(!slashMenuOpen())">/ Comandos</button>
-            @if (isActive('table')) {
-              <span class="bar-sep"></span>
-              <button type="button" class="fmt-btn" title="Agregar fila" (click)="tableOp('addRowAfter')">+Fila</button>
-              <button type="button" class="fmt-btn" title="Eliminar fila" (click)="tableOp('deleteRow')">-Fila</button>
-              <button type="button" class="fmt-btn" title="Agregar columna" (click)="tableOp('addColumnAfter')">+Col</button>
-              <button type="button" class="fmt-btn" title="Eliminar columna" (click)="tableOp('deleteColumn')">-Col</button>
-            }
-          } @else if (mode() === 'source') {
-            <button type="button" class="fmt-btn" (click)="insertSourceSnippet('mermaid')">+ Mermaid</button>
-            <button type="button" class="fmt-btn" (click)="insertSourceSnippet('math')">+ KaTeX</button>
-            <button type="button" class="fmt-btn" (click)="insertSourceSnippet('callout')">+ Callout</button>
-            <button type="button" class="fmt-btn" (click)="insertSourceSnippet('table')">+ Tabla</button>
-          }
-
-          <span class="bar-sep"></span>
-          <button type="button" class="fmt-btn" [class.active]="findBarOpen()" title="Buscar y reemplazar (Ctrl+H)" (click)="findBarOpen.set(!findBarOpen())">
-            Buscar/Reemplazar
-          </button>
-          <button type="button" class="fmt-btn" title="Extraer selección a subpágina" (click)="extractSelection()">
-            Extraer
-          </button>
-          <button type="button" class="fmt-btn" title="Fusionar esta página con otra" (click)="mergeWithAnother()">
-            Fusionar
-          </button>
-        </div>
-
-        <span class="save-pill" [attr.data-status]="store.saveStatus()">
-          {{ statusLabel() }}
-        </span>
-      </div>
-
-      @if (findBarOpen()) {
+      @if (editing() && findBarOpen()) {
         <div class="find-bar" role="region" aria-label="Buscar y reemplazar en el documento">
           <input
             type="text"
@@ -205,17 +172,17 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         </div>
       }
 
-      @if (slashMenuOpen() && mode() === 'visual') {
+      @if (editing() && slashMenuOpen() && subMode() === 'visual') {
         <div class="slash-menu" role="menu" aria-label="Comandos contextuales de edición">
           <div class="slash-head">
             <input
               type="text"
-              placeholder="Filtrar comando (/tabla, /diagrama, /formula, /alerta…)"
+              placeholder="Filtrar bloque (/tabla, /diagrama, /formula, /alerta…)"
               [ngModel]="slashFilter()"
               (ngModelChange)="slashFilter.set($event)"
               (keydown.escape)="slashMenuOpen.set(false)"
             />
-            <button type="button" class="slash-close" (click)="slashMenuOpen.set(false)">×</button>
+            <button type="button" class="slash-close" aria-label="Cerrar menú" (click)="slashMenuOpen.set(false)">×</button>
           </div>
           <div class="slash-items">
             @for (item of filteredSlashCommands(); track item.id) {
@@ -236,7 +203,7 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
               <strong>{{ lp.title }}</strong>
               <code>{{ lp.canonicalPath }}</code>
             </div>
-            <button type="button" class="slash-close" (click)="linkPreview.set(null)">×</button>
+            <button type="button" class="slash-close" aria-label="Cerrar vista previa" (click)="linkPreview.set(null)">×</button>
           </div>
           <p>{{ lp.exists ? (lp.excerpt || 'Sin extracto disponible.') : 'La página enlazada fue eliminada o no existe.' }}</p>
           @if (lp.exists) {
@@ -259,18 +226,19 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         </div>
       }
 
-      <!-- Visual Tiptap Canvas -->
+      <!-- Visual Tiptap Canvas (always mounted to preserve ProseMirror state, shown in Edit + Visual) -->
       <div
         #editorHost
         class="trz-notion-editor"
-        [class.is-hidden]="mode() !== 'visual'"
+        [class.is-hidden]="!editing() || subMode() !== 'visual'"
+        [class.is-wide]="wideMode()"
         (keydown)="onKeydown($event)"
         (click)="onEditorClick($event)"
         (mouseover)="onLinkHover($event)"
       ></div>
 
-      <!-- Raw Markdown Source Editor (preserves Mermaid, KaTeX, Callouts, Frontmatter losslessly) -->
-      @if (mode() === 'source') {
+      <!-- Raw Markdown Source Editor (Edit + Markdown source) -->
+      @if (editing() && subMode() === 'source') {
         <textarea
           class="source-textarea"
           aria-label="Código fuente Markdown"
@@ -280,26 +248,54 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         ></textarea>
       }
 
-      <!-- Rich Sanitized Preview (Mermaid + KaTeX + Callouts + Collapsible Code Blocks) -->
-      @if (mode() === 'preview') {
-        <article
-          #previewHost
-          class="trz-md-preview"
-          [innerHTML]="previewHtml()"
-          (click)="onPreviewClick($event)"
-          (mouseover)="onLinkHover($event)"
-        ></article>
+      <!-- Dedicated Read Mode (clean editorial view without editing chrome) -->
+      @if (!editing()) {
+        @if (hasReadableContent()) {
+          <article
+            #previewHost
+            class="trz-md-preview"
+            [class.is-wide]="wideMode()"
+            [innerHTML]="previewHtml()"
+            (click)="onPreviewClick($event)"
+            (dblclick)="requestEdit.emit()"
+            (mouseover)="onLinkHover($event)"
+          ></article>
+        } @else {
+          <div class="empty-read-state">
+            <p>Esta página aún no tiene contenido.</p>
+            <button atrButton type="button" size="small" appearance="outlined" (click)="requestEdit.emit()">
+              Empezar a escribir
+            </button>
+          </div>
+        }
       }
 
-      <footer class="editor-meta">
-        <span>{{ wordCount() }} palabras</span>
-        <span>Revisión v{{ revision() }}</span>
-        <span class="hide-mobile">Comandos: / · Mermaid · KaTeX ($...$) · Callouts ([!NOTE])</span>
-      </footer>
+      @if (keyboardInset() === 0) {
+        <footer class="editor-meta">
+          <span>{{ wordCount() }} palabras</span>
+          <span>Rev. v{{ revision() }}</span>
+          @if (editing()) {
+            <span class="hide-mobile">Comandos: / · Mermaid · KaTeX ($...$) · Callouts ([!NOTE])</span>
+          } @else {
+            <span class="hide-mobile">Doble clic o pulsa E para editar</span>
+          }
+        </footer>
+      }
     </section>
   `,
   styles: `
-    .notion-editor-shell { display: flex; flex-direction: column; gap: 0.75rem; position: relative; }
+    .notion-editor-shell {
+      display: flex;
+      flex-direction: column;
+      gap: 0.75rem;
+      position: relative;
+      width: 100%;
+    }
+
+    .notion-editor-shell.has-kb {
+      padding-bottom: 64px;
+    }
+
     .is-hidden { display: none; }
 
     .draft-banner {
@@ -313,51 +309,14 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     }
     .draft-actions { display: flex; flex-direction: row !important; gap: 0.35rem; }
 
-    /* Level 3b Ribbon: Lightweight inline editor formatting bar */
-    .editor-bar {
-      position: sticky; top: 0; z-index: 10;
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.45rem;
-      padding: 0.35rem 0.5rem;
-      border: 1px solid var(--trz-border);
-      border-radius: var(--trz-radius-sm);
-      background: var(--trz-bg-subtle);
-    }
-
-    .mode-switch {
-      display: inline-flex; padding: 2px; border: 1px solid var(--trz-border-strong);
-      border-radius: var(--trz-radius-sm); background: var(--trz-bg);
-    }
-    .mode-btn {
-      appearance: none; border: 0; background: transparent; color: var(--trz-text-muted);
-      font: inherit; font-size: 0.73rem; font-weight: 500; padding: 0.2rem 0.5rem; border-radius: 4px; cursor: pointer;
-      &.active { background: var(--trz-accent); color: #fff; font-weight: 600; }
-    }
-
-    .bar-controls { display: flex; flex-wrap: wrap; align-items: center; gap: 0.12rem; flex: 1; }
-    .fmt-btn {
-      appearance: none; border: 0; background: transparent; color: var(--trz-text-muted);
-      font: inherit; font-size: 0.77rem; padding: 0.24rem 0.44rem; border-radius: 5px; cursor: pointer;
-      &:hover { background: var(--trz-bg-hover); color: var(--trz-text); }
-      &.active { background: var(--trz-accent-soft); color: var(--trz-accent); font-weight: 600; }
-    }
-    .bar-sep { width: 1px; height: 15px; background: var(--trz-border); margin: 0 0.15rem; }
-
-    .save-pill {
-      font-size: 0.73rem; font-weight: 500; padding: 0.16rem 0.52rem; border-radius: 999px;
-      background: var(--trz-bg-subtle); color: var(--trz-text-muted);
-      &[data-status="synced"] { color: var(--trz-success); }
-      &[data-status="saved_local"] { color: var(--trz-accent); }
-      &[data-status="pending"], &[data-status="saving"] { color: var(--trz-warning); }
-      &[data-status="error"], &[data-status="conflict"] { color: var(--trz-danger); }
-    }
-
     .find-bar {
       display: flex; flex-wrap: wrap; align-items: center; gap: 0.45rem;
-      padding: 0.55rem 0.75rem; border: 1px solid var(--trz-border); border-radius: var(--trz-radius-sm);
+      padding: 0.5rem 0.7rem; border: 1px solid var(--trz-border); border-radius: var(--trz-radius-sm);
       background: var(--trz-bg-subtle); font-size: 0.8rem;
       input[type="text"] {
         height: 30px; padding: 0 0.55rem; border: 1px solid var(--trz-border-strong);
-        border-radius: 5px; background: var(--trz-bg); color: var(--trz-text); font: inherit; min-width: 140px;
+        border-radius: 5px; background: var(--trz-bg); color: var(--trz-text); font: inherit;
+        flex: 1 1 130px; min-width: 110px;
       }
     }
     .case-toggle { display: inline-flex; align-items: center; gap: 0.25rem; cursor: pointer; }
@@ -371,16 +330,16 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     .slash-head {
       display: flex; align-items: center; gap: 0.4rem;
       input {
-        flex: 1; height: 30px; padding: 0 0.6rem; border: 1px solid var(--trz-border);
+        flex: 1; height: 32px; padding: 0 0.6rem; border: 1px solid var(--trz-border);
         border-radius: 5px; background: var(--trz-bg); color: var(--trz-text); font: inherit; font-size: 0.82rem;
       }
     }
     .slash-close {
       appearance: none; border: 0; background: transparent; color: var(--trz-text-subtle);
-      width: 24px; height: 24px; border-radius: 4px; cursor: pointer; font-size: 1rem;
+      width: 26px; height: 26px; border-radius: 4px; cursor: pointer; font-size: 1rem;
       &:hover { background: var(--trz-bg-hover); color: var(--trz-text); }
     }
-    .slash-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(220px, 1fr)); gap: 0.3rem; }
+    .slash-items { display: grid; grid-template-columns: repeat(auto-fill, minmax(210px, 1fr)); gap: 0.3rem; }
     .slash-item {
       appearance: none; border: 1px solid var(--trz-border); border-radius: var(--trz-radius-sm);
       background: var(--trz-bg); color: var(--trz-text); text-align: left; padding: 0.45rem 0.6rem;
@@ -405,12 +364,26 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
     .lp-actions { display: flex; gap: 0.4rem; }
 
     .source-textarea {
-      width: 100%; min-height: 480px; padding: 1rem 1.15rem;
+      width: 100%; min-height: min(62dvh, 560px); padding: 1rem 1.15rem;
       border: 1px solid var(--trz-border); border-radius: var(--trz-radius-md);
       background: var(--trz-bg-subtle); color: var(--trz-text);
       font-family: var(--trz-font-mono); font-size: 0.88rem; line-height: 1.65;
       resize: vertical; outline: none;
       &:focus { border-color: var(--trz-accent); }
+    }
+
+    .empty-read-state {
+      padding: 2.5rem 1.25rem;
+      border: 1px dashed var(--trz-border-strong);
+      border-radius: var(--trz-radius-md);
+      text-align: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      gap: 0.75rem;
+      color: var(--trz-text-muted);
+      font-size: 0.9rem;
+      p { margin: 0; }
     }
 
     .info-banner {
@@ -421,8 +394,9 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 
     .editor-meta {
       display: flex; flex-wrap: wrap; justify-content: space-between; gap: 0.75rem;
-      padding-top: 0.75rem; border-top: 1px solid var(--trz-border);
-      font-size: 0.76rem; color: var(--trz-text-subtle);
+      padding-top: 0.65rem; border-top: 1px solid var(--trz-border);
+      font-size: 0.74rem; color: var(--trz-text-subtle);
+      font-variant-numeric: tabular-nums;
     }
 
     @media (max-width: 640px) {
@@ -434,7 +408,10 @@ export class PageEditorComponent implements AfterViewInit {
   readonly pageId = input.required<string>();
   readonly initialMarkdown = input.required<string>();
   readonly revision = input.required<number>();
+  readonly editing = input<boolean>(false);
+  readonly wideMode = input<boolean>(false);
   readonly saved = output<{ revision: number; markdown: string }>();
+  readonly requestEdit = output<void>();
 
   protected readonly store = inject(KnowledgeStore);
   private readonly meta = inject(KnowledgeMetaService);
@@ -456,13 +433,15 @@ export class PageEditorComponent implements AfterViewInit {
   private editor: Editor | null = null;
   private activeRevision = 1;
   private lastLoadedPageId = '';
+  private wasEditing = false;
   private saveTimer: ReturnType<typeof setTimeout> | null = null;
 
-  protected readonly mode = signal<EditorViewMode>('visual');
+  protected readonly subMode = signal<EditSubMode>('visual');
   protected readonly sourceMarkdown = signal('');
   protected readonly previewHtml = signal('');
   protected readonly wordCount = signal(0);
   protected readonly selectionTick = signal(0);
+  protected readonly keyboardInset = signal(0);
   protected readonly recoverableDraft = signal<LocalDraftRecovery | null>(null);
 
   protected readonly findBarOpen = signal(false);
@@ -473,6 +452,30 @@ export class PageEditorComponent implements AfterViewInit {
   protected readonly slashMenuOpen = signal(false);
   protected readonly slashFilter = signal('');
   protected readonly linkPreview = signal<LinkPreviewCard | null>(null);
+
+  protected readonly hasReadableContent = computed(() => this.sourceMarkdown().trim().length > 0);
+
+  protected readonly activeFormatStates = computed(() => {
+    this.selectionTick();
+    const ed = this.editor;
+    return {
+      h1: ed?.isActive('heading', { level: 1 }) ?? false,
+      h2: ed?.isActive('heading', { level: 2 }) ?? false,
+      h3: ed?.isActive('heading', { level: 3 }) ?? false,
+      bold: ed?.isActive('bold') ?? false,
+      italic: ed?.isActive('italic') ?? false,
+      underline: ed?.isActive('underline') ?? false,
+      strike: ed?.isActive('strike') ?? false,
+      highlight: ed?.isActive('highlight') ?? false,
+      code: ed?.isActive('code') ?? false,
+      bulletList: ed?.isActive('bulletList') ?? false,
+      orderedList: ed?.isActive('orderedList') ?? false,
+      taskList: ed?.isActive('taskList') ?? false,
+      blockquote: ed?.isActive('blockquote') ?? false,
+      codeBlock: ed?.isActive('codeBlock') ?? false,
+      table: ed?.isActive('table') ?? false,
+    };
+  });
 
   protected readonly filteredSlashCommands = computed(() => {
     const q = this.slashFilter().trim().toLowerCase();
@@ -508,6 +511,7 @@ export class PageEditorComponent implements AfterViewInit {
   });
 
   constructor() {
+    // Sync when page changes
     effect(() => {
       const id = this.pageId();
       const md = this.initialMarkdown();
@@ -515,20 +519,80 @@ export class PageEditorComponent implements AfterViewInit {
       this.activeRevision = rev;
 
       if (id !== this.lastLoadedPageId) {
+        if (this.saveTimer) {
+          clearTimeout(this.saveTimer);
+          void this.flushSave();
+        }
         this.lastLoadedPageId = id;
         this.sourceMarkdown.set(md || '');
         this.linkPreview.set(null);
         this.slashMenuOpen.set(false);
+        this.findBarOpen.set(false);
         if (this.editor) {
           this.editor.commands.setContent(md || '', { emitUpdate: false });
           this.updateWordCount();
+        } else {
+          const text = (md || '').trim();
+          this.wordCount.set(text ? text.split(/\s+/).length : 0);
         }
-        if (this.mode() === 'preview') {
-          this.refreshPreview();
-        }
+        this.refreshPreview(md || '');
         void this.checkDraftRecovery(id, md || '', rev);
       }
     });
+
+    // Re-render Mermaid diagrams cleanly when theme changes in read mode
+    effect(() => {
+      const _dark = this.theme.effectiveTheme();
+      if (!this.editing()) {
+        this.refreshPreview(this.sourceMarkdown());
+      }
+    });
+
+    // Handle transitions between Read mode and Edit mode without losing unsaved changes
+    effect(() => {
+      const isEdit = this.editing();
+      if (isEdit === this.wasEditing) return;
+      this.wasEditing = isEdit;
+
+      if (isEdit) {
+        if (this.subMode() === 'visual' && this.editor) {
+          const currentMd = this.sourceMarkdown();
+          if (this.getMarkdownFromTiptap() !== currentMd) {
+            this.editor.commands.setContent(currentMd, { emitUpdate: false });
+          }
+          queueMicrotask(() => this.editor?.commands.focus('start', { scrollIntoView: false }));
+        }
+      } else {
+        if (this.subMode() === 'visual' && this.editor) {
+          this.sourceMarkdown.set(this.getMarkdownFromTiptap());
+        }
+        if (this.saveTimer) {
+          void this.flushSave();
+        }
+        this.slashMenuOpen.set(false);
+        this.findBarOpen.set(false);
+        this.refreshPreview(this.sourceMarkdown());
+      }
+    });
+
+    // Track mobile virtual keyboard via VisualViewport API
+    if (typeof window !== 'undefined' && window.visualViewport) {
+      const vv = window.visualViewport;
+      const updateKb = () => {
+        if (window.innerWidth > 767) {
+          this.keyboardInset.set(0);
+          return;
+        }
+        const inset = Math.max(0, Math.round(window.innerHeight - vv.height - vv.offsetTop));
+        this.keyboardInset.set(inset > 80 ? inset : 0);
+      };
+      vv.addEventListener('resize', updateKb);
+      vv.addEventListener('scroll', updateKb);
+      this.destroyRef.onDestroy(() => {
+        vv.removeEventListener('resize', updateKb);
+        vv.removeEventListener('scroll', updateKb);
+      });
+    }
 
     this.destroyRef.onDestroy(() => {
       if (this.saveTimer) {
@@ -542,7 +606,9 @@ export class PageEditorComponent implements AfterViewInit {
 
   ngAfterViewInit(): void {
     this.lastLoadedPageId = this.pageId();
-    this.sourceMarkdown.set(this.initialMarkdown() || '');
+    this.wasEditing = this.editing();
+    const initialMd = this.initialMarkdown() || '';
+    this.sourceMarkdown.set(initialMd);
     this.editor = new Editor({
       element: this.editorHost().nativeElement,
       extensions: [
@@ -554,7 +620,7 @@ export class PageEditorComponent implements AfterViewInit {
         CodeBlockLowlight.configure({ lowlight }),
         Placeholder.configure({
           placeholder:
-            'Empieza a escribir o escribe "/" para comandos (/tabla, /codigo, /diagrama, /formula, /alerta)…',
+            'Empieza a escribir o escribe "/" para insertar bloques (/tabla, /codigo, /diagrama, /formula, /alerta)…',
         }),
         TaskList,
         TaskItem.configure({ nested: true }),
@@ -590,7 +656,7 @@ export class PageEditorComponent implements AfterViewInit {
           return cleaned;
         },
       },
-      content: this.initialMarkdown() || '',
+      content: initialMd,
       onUpdate: () => {
         const md = this.getMarkdownFromTiptap();
         this.sourceMarkdown.set(md);
@@ -605,7 +671,8 @@ export class PageEditorComponent implements AfterViewInit {
       },
     });
     this.updateWordCount();
-    void this.checkDraftRecovery(this.pageId(), this.initialMarkdown() || '', this.revision());
+    this.refreshPreview(initialMd);
+    void this.checkDraftRecovery(this.pageId(), initialMd, this.revision());
   }
 
   private async checkDraftRecovery(
@@ -639,22 +706,20 @@ export class PageEditorComponent implements AfterViewInit {
     this.recoverableDraft.set(null);
   }
 
-  protected setMode(next: EditorViewMode): void {
-    const prev = this.mode();
+  protected setSubMode(next: EditSubMode): void {
+    const prev = this.subMode();
     if (prev === next) return;
     if (prev === 'visual') {
       this.sourceMarkdown.set(this.getMarkdownFromTiptap());
     } else if (prev === 'source' && next === 'visual' && this.editor) {
       this.editor.commands.setContent(this.sourceMarkdown(), { emitUpdate: false });
     }
-    this.mode.set(next);
-    if (next === 'preview') {
-      this.refreshPreview();
-    }
+    this.subMode.set(next);
   }
 
-  private refreshPreview(): void {
-    this.previewHtml.set(renderSafeMarkdown(this.currentMarkdownSnapshot()));
+  private refreshPreview(md?: string): void {
+    const content = md ?? this.currentMarkdownSnapshot();
+    this.previewHtml.set(renderSafeMarkdown(content));
     const dark = this.theme.effectiveTheme() === 'dark';
     queueMicrotask(() => {
       const host = this.previewHost()?.nativeElement;
@@ -668,8 +733,8 @@ export class PageEditorComponent implements AfterViewInit {
     this.scheduleSave();
   }
 
-  protected insertSourceSnippet(kind: 'mermaid' | 'math' | 'callout' | 'table'): void {
-    const snippets: Record<typeof kind, string> = {
+  protected insertSourceSnippet(kind: SourceSnippetKind): void {
+    const snippets: Record<SourceSnippetKind, string> = {
       mermaid: '\n```mermaid\nflowchart TD\n    A[Inicio] --> B[Proceso]\n    B --> C[Resultado]\n```\n',
       math: '\n$$\nE = mc^2\n$$\n',
       callout: '\n> [!NOTE]\n> Escribe aquí una nota destacada.\n',
@@ -695,27 +760,13 @@ export class PageEditorComponent implements AfterViewInit {
     this.editor?.chain().focus().toggleHeading({ level }).run();
   }
 
-  protected cmd(
-    action:
-      | 'toggleBold'
-      | 'toggleItalic'
-      | 'toggleUnderline'
-      | 'toggleStrike'
-      | 'toggleHighlight'
-      | 'toggleCode'
-      | 'toggleBulletList'
-      | 'toggleOrderedList'
-      | 'toggleTaskList'
-      | 'toggleBlockquote'
-      | 'toggleCodeBlock'
-      | 'setHorizontalRule',
-  ): void {
+  protected cmd(action: FormatCommand | 'setHorizontalRule'): void {
     if (!this.editor) return;
     const chain = this.editor.chain().focus();
     (chain[action] as () => typeof chain)().run();
   }
 
-  protected tableOp(op: 'addRowAfter' | 'deleteRow' | 'addColumnAfter' | 'deleteColumn'): void {
+  protected tableOp(op: TableCommand): void {
     if (!this.editor) return;
     const chain = this.editor.chain().focus();
     (chain[op] as () => typeof chain)().run();
@@ -1005,7 +1056,8 @@ export class PageEditorComponent implements AfterViewInit {
       !event.ctrlKey &&
       !event.metaKey &&
       !event.altKey &&
-      this.mode() === 'visual' &&
+      this.editing() &&
+      this.subMode() === 'visual' &&
       !this.isActive('codeBlock') &&
       !this.isActive('code')
     ) {
@@ -1023,7 +1075,7 @@ export class PageEditorComponent implements AfterViewInit {
   }
 
   private getSelectedText(): string {
-    if (this.mode() === 'source') {
+    if (this.subMode() === 'source') {
       return window.getSelection()?.toString() ?? '';
     }
     if (!this.editor) return '';
@@ -1032,7 +1084,9 @@ export class PageEditorComponent implements AfterViewInit {
   }
 
   private currentMarkdownSnapshot(): string {
-    return this.mode() === 'visual' ? this.getMarkdownFromTiptap() : this.sourceMarkdown();
+    return this.editing() && this.subMode() === 'visual'
+      ? this.getMarkdownFromTiptap()
+      : this.sourceMarkdown();
   }
 
   private applyFullMarkdown(md: string): void {
@@ -1040,8 +1094,8 @@ export class PageEditorComponent implements AfterViewInit {
     if (this.editor) {
       this.editor.commands.setContent(md, { emitUpdate: false });
     }
-    if (this.mode() === 'preview') {
-      this.refreshPreview();
+    if (!this.editing()) {
+      this.refreshPreview(md);
     }
     this.updateWordCount();
   }
@@ -1053,7 +1107,7 @@ export class PageEditorComponent implements AfterViewInit {
 
   private updateWordCount(): void {
     const text =
-      this.mode() === 'visual'
+      this.editing() && this.subMode() === 'visual'
         ? (this.editor?.getText().trim() ?? '')
         : this.sourceMarkdown().trim();
     this.wordCount.set(text ? text.split(/\s+/).length : 0);

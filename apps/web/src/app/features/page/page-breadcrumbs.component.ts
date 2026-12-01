@@ -25,28 +25,45 @@ import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
     </nav>
   `,
   styles: `
+    .trz-breadcrumbs {
+      min-width: 0;
+      overflow: hidden;
+    }
+
     .crumb-list {
       list-style: none;
       margin: 0;
       padding: 0;
       display: flex;
-      flex-wrap: wrap;
+      flex-wrap: nowrap;
       align-items: center;
-      gap: 0.25rem;
+      gap: 0.15rem;
+      overflow: hidden;
     }
 
     .crumb-item {
       display: inline-flex;
       align-items: center;
-      gap: 0.25rem;
+      gap: 0.15rem;
+      min-width: 0;
+      flex-shrink: 1;
+
+      &:last-child {
+        flex-shrink: 0;
+        max-width: 55%;
+      }
     }
 
     .crumb-link {
       color: var(--trz-text-muted);
       text-decoration: none;
-      font-size: 0.84rem;
-      padding: 0.15rem 0.3rem;
+      font-size: 0.8rem;
+      padding: 0.14rem 0.28rem;
       border-radius: 4px;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      max-width: 160px;
 
       &:hover {
         color: var(--trz-text);
@@ -57,12 +74,30 @@ import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
     .crumb-current {
       color: var(--trz-text);
       font-weight: 600;
-      font-size: 0.84rem;
-      padding: 0.15rem 0.3rem;
+      font-size: 0.8rem;
+      padding: 0.14rem 0.28rem;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
     }
 
     .crumb-sep {
       color: var(--trz-text-subtle);
+      flex-shrink: 0;
+    }
+
+    @media (max-width: 640px) {
+      .crumb-item:not(:last-child):not(:nth-last-child(2)) {
+        display: none;
+      }
+
+      .crumb-link {
+        max-width: 110px;
+      }
+
+      .crumb-item:last-child {
+        max-width: 65%;
+      }
     }
   `,
 })

@@ -32,7 +32,8 @@
   --trz-radius-sm: 6px;
   --trz-radius-md: 10px;
   --trz-radius-lg: 14px;
-  --trz-topbar-height: 48px;
+  --trz-topbar-height: 44px;
+  --trz-prose-measure: 74ch;
 
   /* Align Atralume & Taiga UI tokens with Trazena brand */
   --atr-sys-color-primary: var(--trz-text);
@@ -124,17 +125,59 @@ body {
   outline-offset: 2px;
 }
 
-/* Rich Markdown Preview (Mermaid, KaTeX, Callouts, Collapsible Code Blocks) */
+/* Subtle themed scrollbars */
+* {
+  scrollbar-width: thin;
+  scrollbar-color: var(--trz-border-strong) transparent;
+}
+
+/* Rich Markdown Preview (Read Mode — fluid workspace with comfortable prose measure) */
 .trz-md-preview {
   color: var(--trz-text);
-  font-size: 0.98rem;
-  line-height: 1.7;
-  max-width: 75ch;
+  font-size: 0.985rem;
+  line-height: 1.72;
+  width: 100%;
+  max-width: 100%;
+  min-width: 0;
+  overflow-wrap: break-word;
 
-  h1, h2, h3, h4 { letter-spacing: -0.025em; margin: 1.4em 0 0.5em; line-height: 1.25; }
+  > *:first-child {
+    margin-top: 0;
+  }
+
+  /* Comfortable reading measure for continuous prose; tables, code & diagrams span full workspace */
+  &:not(.is-wide) {
+    > p,
+    > h1,
+    > h2,
+    > h3,
+    > h4,
+    > ul,
+    > ol,
+    > blockquote {
+      max-width: var(--trz-prose-measure);
+    }
+  }
+
+  h1, h2, h3, h4 {
+    letter-spacing: -0.025em;
+    margin: 1.5em 0 0.45em;
+    line-height: 1.26;
+    font-weight: 680;
+  }
+  h1 { font-size: 1.65rem; }
+  h2 {
+    font-size: 1.32rem;
+    padding-bottom: 0.25rem;
+    border-bottom: 1px solid var(--trz-border);
+  }
+  h3 { font-size: 1.1rem; }
   p { margin: 0.6em 0; }
+  ul, ol { padding-left: 1.45rem; margin: 0.55em 0; }
+  li { margin: 0.24em 0; }
   a { color: var(--trz-accent); text-underline-offset: 3px; }
   u { text-decoration: underline; text-underline-offset: 3px; }
+  img { max-width: 100%; height: auto; border-radius: var(--trz-radius-sm); }
   mark {
     color: inherit;
     padding: 0.06em 0.28em;
@@ -146,9 +189,18 @@ body {
     margin: 0.9rem 0; padding: 0.55rem 0.95rem;
     border-left: 2px solid var(--trz-border-strong);
     background: var(--trz-bg-subtle); border-radius: 0 var(--trz-radius-sm) var(--trz-radius-sm) 0;
+    color: var(--trz-text-muted);
   }
-  table { width: 100%; border-collapse: collapse; margin: 1rem 0; font-size: 0.9rem; }
-  th, td { border: 1px solid var(--trz-border); padding: 0.5rem 0.7rem; text-align: left; }
+  table {
+    display: block;
+    width: 100%;
+    overflow-x: auto;
+    border-collapse: collapse;
+    margin: 1rem 0;
+    font-size: 0.9rem;
+    font-variant-numeric: tabular-nums;
+  }
+  th, td { border: 1px solid var(--trz-border); padding: 0.5rem 0.72rem; text-align: left; }
   th { background: var(--trz-bg-subtle); font-weight: 600; }
 }
 
@@ -397,14 +449,38 @@ atr-snackbar-panel,
 }
 
 /* --- Notion-style single-canvas Tiptap / ProseMirror document styles --- */
+.trz-notion-editor {
+  width: 100%;
+  min-width: 0;
+}
+
+.trz-notion-editor:not(.is-wide) .ProseMirror {
+  > p,
+  > h1,
+  > h2,
+  > h3,
+  > h4,
+  > ul,
+  > ol,
+  > blockquote {
+    max-width: var(--trz-prose-measure);
+  }
+}
+
 .trz-notion-editor .ProseMirror {
   outline: none;
-  min-height: 460px;
+  min-height: min(56dvh, 480px);
   color: var(--trz-text);
-  font-size: 1rem;
-  line-height: 1.7;
+  font-size: 0.985rem;
+  line-height: 1.72;
   caret-color: var(--trz-accent);
-  padding: 0.5rem 0 4rem;
+  padding: 0.35rem 0 4rem;
+  overflow-wrap: break-word;
+
+  .tableWrapper {
+    overflow-x: auto;
+    max-width: 100%;
+  }
 
   > *:first-child {
     margin-top: 0;

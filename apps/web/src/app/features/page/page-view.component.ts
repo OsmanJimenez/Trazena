@@ -1,6 +1,7 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  HostListener,
   computed,
   inject,
   signal,
@@ -13,6 +14,7 @@ import { AtralumeButton } from '@osmanjimenez/atralume/button';
 import { AtralumeDialog } from '@osmanjimenez/atralume/dialog';
 import { AtralumeEmptyState } from '@osmanjimenez/atralume/empty-state';
 import { AtralumeIcon } from '@osmanjimenez/atralume/icon';
+import { AtralumeIconButton } from '@osmanjimenez/atralume/icon-button';
 import { AtralumeSnackbar } from '@osmanjimenez/atralume/snackbar';
 import { KnowledgeMetaService } from '../../core/knowledge/knowledge-meta.service';
 import { KnowledgeHealthService } from '../../core/productivity/knowledge-health.service';
@@ -34,6 +36,7 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
     AtralumeButton,
     AtralumeEmptyState,
     AtralumeIcon,
+    AtralumeIconButton,
     PageBreadcrumbsComponent,
     PageEditorComponent,
     PageHistoryPanelComponent,
@@ -48,191 +51,418 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
       />
     } @else if (resolved(); as data) {
       @if (data.page; as page) {
-        <div class="doc-container">
+        <div
+          class="doc-workspace"
+          [class.is-wide]="wideMode()"
+          [class.has-inspector]="knowledgeOpen()"
+        >
+          <!-- Single-row consolidated document header -->
           <div class="doc-header-bar">
-            <trz-page-breadcrumbs [segments]="data.breadcrumbs" />
-            <div class="doc-actions">
-              <div class="doc-actions-primary">
+            <div class="doc-header-crumbs">
+              <trz-page-breadcrumbs [segments]="data.breadcrumbs" />
+            </div>
+
+            <div class="doc-header-controls">
+              <button
+                atrButton
+                type="button"
+                size="small"
+                [appearance]="editing() ? 'outlined' : 'filled'"
+                [title]="editing() ? 'Finalizar edición y volver a lectura' : 'Editar documento (E)'"
+                (click)="toggleEditing()"
+              >
+                <atr-icon [name]="editing() ? 'eye' : 'edit'" size="small" />
+                <span>{{ editing() ? 'Lectura' : 'Editar' }}</span>
+              </button>
+
+              <button
+                atrIconButton
+                type="button"
+                appearance="standard"
+                size="small"
+                class="doc-icon-btn"
+                [class.is-fav]="meta.isFavorite(page.id)"
+                [title]="meta.isFavorite(page.id) ? 'Quitar de favoritos' : 'Añadir a favoritos'"
+                [attr.aria-pressed]="meta.isFavorite(page.id)"
+                aria-label="Favorito"
+                (click)="toggleFavorite(page.id)"
+              >
+                <atr-icon name="star" size="small" />
+              </button>
+
+              <button
+                atrIconButton
+                type="button"
+                appearance="standard"
+                size="small"
+                class="doc-icon-btn desktop-only"
+                [class.is-active]="wideMode()"
+                [title]="wideMode() ? 'Cambiar a ancho de lectura estándar' : 'Expandir a ancho completo'"
+                [attr.aria-pressed]="wideMode()"
+                aria-label="Alternar ancho de página"
+                (click)="toggleWideMode()"
+              >
+                <atr-icon [name]="wideMode() ? 'minimize-2' : 'maximize-2'" size="small" />
+              </button>
+
+              <button
+                atrIconButton
+                type="button"
+                appearance="standard"
+                size="small"
+                class="doc-icon-btn"
+                [class.is-active]="knowledgeOpen()"
+                [title]="knowledgeOpen() ? 'Ocultar propiedades e índice' : 'Propiedades, TOC y backlinks'"
+                [attr.aria-pressed]="knowledgeOpen()"
+                aria-label="Propiedades e índice"
+                (click)="knowledgeOpen.set(!knowledgeOpen())"
+              >
+                <atr-icon name="panel-right" size="small" />
+              </button>
+
+              <div class="doc-menu-wrap">
                 <button
-                  atrButton
+                  atrIconButton
                   type="button"
+                  appearance="standard"
                   size="small"
-                  appearance="outlined"
-                  [title]="meta.isFavorite(page.id) ? 'Quitar de favoritos' : 'Añadir a favoritos'"
-                  (click)="toggleFavorite(page.id)"
+                  class="doc-icon-btn"
+                  [class.is-active]="actionsMenuOpen()"
+                  [attr.aria-expanded]="actionsMenuOpen()"
+                  aria-haspopup="menu"
+                  title="Más acciones del documento"
+                  aria-label="Más acciones del documento"
+                  (click)="actionsMenuOpen.update(v => !v); $event.stopPropagation()"
                 >
-                  {{ meta.isFavorite(page.id) ? '★ Favorito' : '☆ Favorito' }}
+                  <atr-icon name="more-horizontal" size="small" />
                 </button>
-                <button atrButton type="button" size="small" appearance="outlined" (click)="openExport(page)">
-                  Exportar
-                </button>
-                <button atrButton type="button" size="small" appearance="outlined" (click)="openInSplit(page, data.canonicalPath)">
-                  Dividir
-                </button>
-              </div>
-              <span class="doc-actions-sep" aria-hidden="true"></span>
-              <div class="doc-actions-secondary">
-                <button atrButton type="button" size="small" appearance="text" (click)="knowledgeOpen.set(!knowledgeOpen())">
-                  {{ knowledgeOpen() ? 'Ocultar propiedades' : 'Propiedades / TOC' }}
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="markAsReviewed(page)">
-                  Revisado
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="saveAsTemplate(page)">
-                  Plantilla
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="historyOpen.set(!historyOpen())">
-                  Historial
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="createSubpage()">
-                  + Subpágina
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="duplicatePage()">
-                  Duplicar
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="toggleMovePanel()">
-                  Mover
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="archivePage()">
-                  Archivar
-                </button>
-                <button atrButton type="button" size="small" appearance="text" (click)="trashPage()">
-                  Papelera
-                </button>
+
+                @if (actionsMenuOpen()) {
+                  <div class="doc-overflow-menu" role="menu" (click)="$event.stopPropagation()">
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="createSubpage(); actionsMenuOpen.set(false)">
+                      <atr-icon name="plus" size="small" />
+                      <span>Nueva subpágina</span>
+                    </button>
+                    <button type="button" class="doc-menu-item desktop-only" role="menuitem" (click)="openInSplit(page, data.canonicalPath); actionsMenuOpen.set(false)">
+                      <atr-icon name="columns" size="small" />
+                      <span>Abrir en vista dividida</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="historyOpen.set(!historyOpen()); actionsMenuOpen.set(false)">
+                      <atr-icon name="history" size="small" />
+                      <span>Historial de versiones</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="openExport(page); actionsMenuOpen.set(false)">
+                      <atr-icon name="download" size="small" />
+                      <span>Exportar documento</span>
+                    </button>
+
+                    <div class="doc-menu-sep"></div>
+
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="markAsReviewed(page); actionsMenuOpen.set(false)">
+                      <atr-icon name="check" size="small" />
+                      <span>Marcar como revisado</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="saveAsTemplate(page); actionsMenuOpen.set(false)">
+                      <atr-icon name="layers" size="small" />
+                      <span>Guardar como plantilla</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="renameSlug(); actionsMenuOpen.set(false)">
+                      <atr-icon name="link" size="small" />
+                      <span>Editar ruta (slug)</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="duplicatePage(); actionsMenuOpen.set(false)">
+                      <atr-icon name="copy" size="small" />
+                      <span>Duplicar página</span>
+                    </button>
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="toggleMovePanel(); actionsMenuOpen.set(false)">
+                      <atr-icon name="move" size="small" />
+                      <span>Mover página</span>
+                    </button>
+
+                    <div class="doc-menu-sep"></div>
+
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="archivePage(); actionsMenuOpen.set(false)">
+                      <atr-icon name="archive" size="small" />
+                      <span>Archivar</span>
+                    </button>
+                    <button type="button" class="doc-menu-item is-danger" role="menuitem" (click)="trashPage(); actionsMenuOpen.set(false)">
+                      <atr-icon name="trash" size="small" />
+                      <span>Enviar a papelera</span>
+                    </button>
+                  </div>
+                }
               </div>
             </div>
           </div>
 
-          <header class="doc-title-block">
-            <input
-              class="doc-title-input"
-              type="text"
-              placeholder="Sin título"
-              [ngModel]="titleDraft()"
-              (ngModelChange)="titleDraft.set($event)"
-              (blur)="commitTitle()"
-              (keydown.enter)="commitTitle()"
-              aria-label="Título de la página"
-            />
-            <div class="doc-meta-row">
-              <code class="slug-value">{{ data.canonicalPath }}</code>
-              <button type="button" class="slug-edit-btn" (click)="renameSlug()">Editar ruta</button>
-            </div>
-          </header>
-
-          @if (moveOpen()) {
-            <div class="move-panel">
-              <strong>Mover página</strong>
-              <div class="move-controls">
-                <label>
-                  <span>Espacio destino</span>
-                  <select [ngModel]="moveTargetWsId()" (ngModelChange)="moveTargetWsId.set($event); moveTargetParentId.set('')">
-                    @for (ws of orgWorkspaces(); track ws.id) {
-                      <option [value]="ws.id">{{ ws.name }}</option>
-                    }
-                  </select>
-                </label>
-                <label>
-                  <span>Página padre</span>
-                  <select [ngModel]="moveTargetParentId()" (ngModelChange)="moveTargetParentId.set($event)">
-                    <option value="">(Raíz del espacio)</option>
-                    @for (candidate of moveCandidates(); track candidate.id) {
-                      <option [value]="candidate.id">{{ candidate.title }}</option>
-                    }
-                  </select>
-                </label>
-                <div class="move-btns">
-                  <button atrButton type="button" size="small" appearance="filled" (click)="confirmMove()">Mover aquí</button>
-                  <button atrButton type="button" size="small" appearance="text" (click)="moveOpen.set(false)">Cancelar</button>
+          <div class="doc-body-layout">
+            <div class="doc-main-column">
+              @if (moveOpen()) {
+                <div class="move-panel">
+                  <strong>Mover página</strong>
+                  <div class="move-controls">
+                    <label>
+                      <span>Espacio destino</span>
+                      <select [ngModel]="moveTargetWsId()" (ngModelChange)="moveTargetWsId.set($event); moveTargetParentId.set('')">
+                        @for (ws of orgWorkspaces(); track ws.id) {
+                          <option [value]="ws.id">{{ ws.name }}</option>
+                        }
+                      </select>
+                    </label>
+                    <label>
+                      <span>Página padre</span>
+                      <select [ngModel]="moveTargetParentId()" (ngModelChange)="moveTargetParentId.set($event)">
+                        <option value="">(Raíz del espacio)</option>
+                        @for (candidate of moveCandidates(); track candidate.id) {
+                          <option [value]="candidate.id">{{ candidate.title }}</option>
+                        }
+                      </select>
+                    </label>
+                    <div class="move-btns">
+                      <button atrButton type="button" size="small" appearance="filled" (click)="confirmMove()">Mover aquí</button>
+                      <button atrButton type="button" size="small" appearance="text" (click)="moveOpen.set(false)">Cancelar</button>
+                    </div>
+                  </div>
                 </div>
-              </div>
-            </div>
-          }
+              }
 
-          @if (historyOpen()) {
-            <trz-page-history-panel
-              [pageId]="page.id"
-              [currentMarkdown]="page.content.markdown"
-              (closed)="historyOpen.set(false)"
-              (restored)="onHistoryRestored($event)"
-            />
-          }
+              @if (historyOpen()) {
+                <trz-page-history-panel
+                  [pageId]="page.id"
+                  [currentMarkdown]="page.content.markdown"
+                  (closed)="historyOpen.set(false)"
+                  (restored)="onHistoryRestored($event)"
+                />
+              }
 
-          @if (knowledgeOpen()) {
-            <trz-page-knowledge-panel [page]="page" [markdown]="page.content.markdown" />
-          }
+              @if (knowledgeOpen()) {
+                <div class="inspector-inline">
+                  <trz-page-knowledge-panel [page]="page" [markdown]="page.content.markdown" />
+                </div>
+              }
 
-          <trz-page-editor
-            [pageId]="page.id"
-            [initialMarkdown]="page.content.markdown"
-            [revision]="page.revision"
-            (saved)="onContentSaved($event)"
-          />
-
-          @if (childPages().length > 0) {
-            <section class="subpages-section">
-              <h2>Subpáginas ({{ childPages().length }})</h2>
-              <div class="subpages-grid">
-                @for (child of childPages(); track child.id) {
-                  <a class="subpage-card" [routerLink]="store.getCanonicalPath(child.id)">
-                    <atr-icon [name]="child.icon || 'file-text'" size="small" />
-                    <span>{{ child.title }}</span>
-                  </a>
+              <header class="doc-title-block">
+                @if (editing()) {
+                  <input
+                    class="doc-title-input"
+                    type="text"
+                    placeholder="Sin título"
+                    [ngModel]="titleDraft()"
+                    (ngModelChange)="titleDraft.set($event)"
+                    (blur)="commitTitle()"
+                    (keydown.enter)="commitTitle()"
+                    aria-label="Título de la página"
+                  />
+                  <div class="doc-meta-row">
+                    <code class="slug-value">{{ data.canonicalPath }}</code>
+                    <button type="button" class="slug-edit-btn" (click)="renameSlug()">Editar ruta</button>
+                  </div>
+                } @else {
+                  <h1 class="doc-title-read" (dblclick)="editing.set(true)">{{ page.title }}</h1>
                 }
-              </div>
-            </section>
-          }
+              </header>
+
+              <trz-page-editor
+                [pageId]="page.id"
+                [initialMarkdown]="page.content.markdown"
+                [revision]="page.revision"
+                [editing]="editing()"
+                [wideMode]="wideMode()"
+                (saved)="onContentSaved($event)"
+                (requestEdit)="editing.set(true)"
+              />
+
+              @if (childPages().length > 0) {
+                <section class="subpages-section">
+                  <h2>Subpáginas ({{ childPages().length }})</h2>
+                  <div class="subpages-grid">
+                    @for (child of childPages(); track child.id) {
+                      <a class="subpage-card" [routerLink]="store.getCanonicalPath(child.id)">
+                        <atr-icon [name]="child.icon || 'file-text'" size="small" />
+                        <span>{{ child.title }}</span>
+                      </a>
+                    }
+                  </div>
+                </section>
+              }
+            </div>
+
+            @if (knowledgeOpen()) {
+              <aside class="inspector-rail" aria-label="Propiedades e índice del documento">
+                <trz-page-knowledge-panel [page]="page" [markdown]="page.content.markdown" />
+              </aside>
+            }
+          </div>
         </div>
       }
     }
   `,
   styles: `
-    .doc-container {
-      max-width: 820px;
+    .doc-workspace {
+      width: 100%;
+      max-width: 1120px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
-      gap: 1.25rem;
+      gap: 0.9rem;
+      transition: max-width 180ms ease;
+
+      &.is-wide {
+        max-width: 1560px;
+      }
+
+      &.has-inspector {
+        max-width: 1420px;
+      }
+
+      &.is-wide.has-inspector {
+        max-width: 100%;
+      }
     }
 
-    /* Level 3a Ribbon: Document contextual actions */
     .doc-header-bar {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
       justify-content: space-between;
-      gap: 0.6rem 1rem;
-      padding-bottom: 0.65rem;
+      gap: 0.6rem;
+      min-height: 38px;
+      padding-bottom: 0.5rem;
       border-bottom: 1px solid var(--trz-border);
     }
 
-    .doc-actions {
-      display: flex;
-      flex-wrap: wrap;
-      align-items: center;
-      gap: 0.35rem;
+    .doc-header-crumbs {
+      flex: 1;
+      min-width: 0;
+      overflow: hidden;
     }
 
-    .doc-actions-primary,
-    .doc-actions-secondary {
+    .doc-header-controls {
       display: flex;
-      flex-wrap: wrap;
       align-items: center;
-      gap: 0.2rem;
+      gap: 0.25rem;
+      flex-shrink: 0;
     }
 
-    .doc-actions-sep {
-      width: 1px;
-      height: 18px;
-      background: var(--trz-border-strong);
-      margin: 0 0.15rem;
+    .doc-icon-btn {
+      &.is-active {
+        background: var(--trz-accent-soft) !important;
+        color: var(--trz-accent) !important;
+      }
+      &.is-fav {
+        color: var(--trz-warning) !important;
+      }
+    }
+
+    .doc-menu-wrap {
+      position: relative;
+    }
+
+    .doc-overflow-menu {
+      position: absolute;
+      top: calc(100% + 6px);
+      right: 0;
+      min-width: 224px;
+      max-height: min(72dvh, 420px);
+      overflow-y: auto;
+      padding: 0.3rem;
+      border: 1px solid var(--trz-border-strong);
+      border-radius: var(--trz-radius-md);
+      background: var(--trz-bg-elevated);
+      box-shadow: var(--trz-shadow-md);
+      display: flex;
+      flex-direction: column;
+      gap: 0.08rem;
+      z-index: 40;
+    }
+
+    .doc-menu-item {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--trz-text);
+      font: inherit;
+      font-size: 0.82rem;
+      padding: 0.45rem 0.6rem;
+      border-radius: var(--trz-radius-sm);
+      display: flex;
+      align-items: center;
+      gap: 0.55rem;
+      cursor: pointer;
+      text-align: left;
+      width: 100%;
+
+      &:hover {
+        background: var(--trz-bg-hover);
+      }
+
+      &.is-danger {
+        color: var(--trz-danger);
+        &:hover {
+          background: color-mix(in srgb, var(--trz-danger) 10%, transparent);
+        }
+      }
+    }
+
+    .doc-menu-sep {
+      height: 1px;
+      background: var(--trz-border);
+      margin: 0.22rem 0.25rem;
+    }
+
+    .doc-body-layout {
+      display: flex;
+      align-items: flex-start;
+      gap: 1.75rem;
+      width: 100%;
+      min-width: 0;
+    }
+
+    .doc-main-column {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 0.9rem;
+    }
+
+    .inspector-inline {
+      display: block;
+    }
+
+    .inspector-rail {
+      display: none;
+    }
+
+    @media (min-width: 1200px) {
+      .inspector-inline {
+        display: none;
+      }
+
+      .inspector-rail {
+        display: block;
+        width: 290px;
+        flex-shrink: 0;
+        position: sticky;
+        top: 0.5rem;
+        max-height: calc(100dvh - 110px);
+        overflow-y: auto;
+      }
     }
 
     .doc-title-block {
       display: flex;
       flex-direction: column;
-      gap: 0.4rem;
-      padding-top: 0.25rem;
+      gap: 0.35rem;
+    }
+
+    .doc-title-read {
+      margin: 0;
+      color: var(--trz-text);
+      font-size: clamp(1.55rem, 2.8vw, 2.2rem);
+      font-weight: 740;
+      letter-spacing: -0.03em;
+      line-height: 1.2;
+      word-break: break-word;
     }
 
     .doc-title-input {
@@ -242,8 +472,8 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
       background: transparent;
       color: var(--trz-text);
       font-family: inherit;
-      font-size: clamp(1.65rem, 3vw, 2.35rem);
-      font-weight: 750;
+      font-size: clamp(1.55rem, 2.8vw, 2.2rem);
+      font-weight: 740;
       letter-spacing: -0.03em;
       line-height: 1.2;
       padding: 0;
@@ -253,15 +483,15 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
       display: flex;
       flex-wrap: wrap;
       align-items: center;
-      gap: 0.55rem;
-      font-size: 0.76rem;
+      gap: 0.5rem;
+      font-size: 0.74rem;
       color: var(--trz-text-subtle);
     }
 
     .slug-value {
       font-family: var(--trz-font-mono);
       background: var(--trz-bg-subtle);
-      padding: 0.15rem 0.45rem;
+      padding: 0.12rem 0.42rem;
       border-radius: 4px;
       max-width: 100%;
       overflow-x: auto;
@@ -279,13 +509,13 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
     }
 
     .move-panel {
-      padding: 0.9rem 1rem;
+      padding: 0.85rem 1rem;
       border: 1px solid var(--trz-border);
       border-radius: var(--trz-radius-md);
       background: var(--trz-bg-subtle);
       display: flex;
       flex-direction: column;
-      gap: 0.7rem;
+      gap: 0.65rem;
       font-size: 0.84rem;
     }
 
@@ -316,41 +546,56 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
 
     .subpages-section {
       margin-top: 0.5rem;
-      padding-top: 1rem;
+      padding-top: 0.9rem;
       border-top: 1px solid var(--trz-border);
 
       h2 {
-        font-size: 0.75rem;
+        font-size: 0.74rem;
         text-transform: uppercase;
         letter-spacing: 0.05em;
         color: var(--trz-text-subtle);
-        margin: 0 0 0.7rem;
+        margin: 0 0 0.65rem;
       }
     }
 
     .subpages-grid {
       display: grid;
       grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
-      gap: 0.6rem;
+      gap: 0.55rem;
     }
 
     .subpage-card {
       display: flex;
       align-items: center;
       gap: 0.55rem;
-      padding: 0.7rem 0.9rem;
+      padding: 0.65rem 0.85rem;
       border: 1px solid var(--trz-border);
       border-radius: var(--trz-radius-sm);
       background: var(--trz-bg-elevated);
       color: var(--trz-text);
       text-decoration: none;
-      font-size: 0.88rem;
+      font-size: 0.86rem;
       font-weight: 500;
       transition: border-color 140ms ease, background 140ms ease;
 
       &:hover {
         border-color: var(--trz-border-strong);
         background: var(--trz-bg-subtle);
+      }
+    }
+
+    @media (max-width: 767px) {
+      .desktop-only,
+      button[atrIconButton].desktop-only {
+        display: none !important;
+      }
+
+      .doc-workspace {
+        gap: 0.65rem;
+      }
+
+      .doc-header-bar {
+        padding-bottom: 0.4rem;
       }
     }
   `,
@@ -369,9 +614,12 @@ export class PageViewComponent {
   protected readonly resolved = signal<ResolvedRouteResult | null>(null);
   protected readonly notFound = signal(false);
   protected readonly titleDraft = signal('');
+  protected readonly editing = signal(false);
+  protected readonly wideMode = signal(this.readWidePref());
+  protected readonly actionsMenuOpen = signal(false);
   protected readonly moveOpen = signal(false);
   protected readonly historyOpen = signal(false);
-  protected readonly knowledgeOpen = signal(true);
+  protected readonly knowledgeOpen = signal(false);
   protected readonly moveTargetWsId = signal('');
   protected readonly moveTargetParentId = signal('');
 
@@ -406,9 +654,42 @@ export class PageViewComponent {
     });
   }
 
+  @HostListener('document:click')
+  protected onDocClick(): void {
+    if (this.actionsMenuOpen()) {
+      this.actionsMenuOpen.set(false);
+    }
+  }
+
+  @HostListener('document:keydown', ['$event'])
+  protected onDocKeydown(event: KeyboardEvent): void {
+    if (event.key === 'Escape' && this.actionsMenuOpen()) {
+      this.actionsMenuOpen.set(false);
+      return;
+    }
+    if (
+      !this.editing() &&
+      event.key.toLowerCase() === 'e' &&
+      !event.ctrlKey &&
+      !event.metaKey &&
+      !event.altKey
+    ) {
+      const target = event.target as HTMLElement | null;
+      const tag = target?.tagName ?? '';
+      if (tag === 'INPUT' || tag === 'TEXTAREA' || tag === 'SELECT' || target?.isContentEditable) {
+        return;
+      }
+      if (this.resolved()?.page) {
+        event.preventDefault();
+        this.editing.set(true);
+      }
+    }
+  }
+
   private async load(orgSlug: string, wsSlug: string, pagePath: string): Promise<void> {
     this.notFound.set(false);
     this.moveOpen.set(false);
+    this.actionsMenuOpen.set(false);
     const segments = pagePath.split('/').filter(Boolean);
     const res = await this.store.resolveRoute(orgSlug, wsSlug, segments);
     if (!res?.page) {
@@ -424,9 +705,38 @@ export class PageViewComponent {
 
     this.resolved.set(res);
     this.titleDraft.set(res.page.title);
+    // Open empty/newly created pages directly in edit mode; existing pages in clean read mode
+    this.editing.set(!res.page.content.markdown.trim());
     await this.meta.initialize();
     void this.meta.recordRecentVisit(res.page.id);
     this.tabs.openPageInTab(res.page, res.canonicalPath, { pane: 'left', activate: true });
+  }
+
+  protected toggleEditing(): void {
+    if (this.editing()) {
+      void this.commitTitle();
+    }
+    this.editing.update((v) => !v);
+  }
+
+  protected toggleWideMode(): void {
+    this.wideMode.update((v) => {
+      const next = !v;
+      try {
+        localStorage.setItem('trazena_doc_wide_mode', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+      return next;
+    });
+  }
+
+  private readWidePref(): boolean {
+    try {
+      return localStorage.getItem('trazena_doc_wide_mode') === '1';
+    } catch {
+      return false;
+    }
   }
 
   protected openInSplit(page: { id: string; title: string; icon: string | null }, canonicalPath: string): void {

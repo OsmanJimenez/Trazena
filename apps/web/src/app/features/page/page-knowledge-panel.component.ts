@@ -298,7 +298,10 @@ export class PageKnowledgePanelComponent {
   }
 
   protected scrollToHeading(text: string): void {
-    const headings = document.querySelectorAll('.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6');
+    const selector =
+      '.trz-md-preview h1, .trz-md-preview h2, .trz-md-preview h3, .trz-md-preview h4, .trz-md-preview h5, .trz-md-preview h6, ' +
+      '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6';
+    const headings = document.querySelectorAll(selector);
     for (const el of Array.from(headings)) {
       if (el.textContent?.trim() === text) {
         el.scrollIntoView({ behavior: 'smooth', block: 'center' });

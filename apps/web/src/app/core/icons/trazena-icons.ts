@@ -109,4 +109,74 @@ export const TRAZENA_ICONS: readonly AtralumeIconDefinition[] = [
     paths: ['M12 2 2 7l10 5 10-5-10-5z', 'M2 17l10 5 10-5M2 12l10 5 10-5'],
     category: 'navigation',
   },
+  {
+    name: 'star',
+    paths: ['M12 2l3.09 6.26L22 9.27l-5 4.87 1.18 6.88L12 17.77l-6.18 3.25L7 14.14 2 9.27l6.91-1.01L12 2z'],
+    category: 'actions',
+  },
+  {
+    name: 'eye',
+    paths: ['M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z', 'M12 15a3 3 0 1 0 0-6 3 3 0 0 0 0 6z'],
+    category: 'actions',
+  },
+  {
+    name: 'panel-right',
+    paths: ['M3 5a2 2 0 0 1 2-2h14a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V5z', 'M15 3v18'],
+    category: 'navigation',
+  },
+  {
+    name: 'maximize-2',
+    paths: ['M15 3h6v6', 'M9 21H3v-6', 'M21 3l-7 7', 'M3 21l7-7'],
+    category: 'actions',
+  },
+  {
+    name: 'minimize-2',
+    paths: ['M4 14h6v6', 'M20 10h-6V4', 'M14 10l7-7', 'M3 21l7-7'],
+    category: 'actions',
+  },
+  {
+    name: 'more-horizontal',
+    paths: ['M5 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0z', 'M11 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0z', 'M17 12a1 1 0 1 0 2 0 1 1 0 0 0-2 0z'],
+    category: 'actions',
+  },
+  {
+    name: 'command',
+    paths: ['M18 3a3 3 0 0 0-3 3v12a3 3 0 0 0 3 3 3 3 0 0 0 3-3 3 3 0 0 0-3-3H6a3 3 0 0 0-3 3 3 3 0 0 0 3 3 3 3 0 0 0 3-3V6a3 3 0 0 0-3-3 3 3 0 0 0-3 3 3 3 0 0 0 3 3h12a3 3 0 0 0 3-3 3 3 0 0 0-3-3z'],
+    category: 'actions',
+  },
+  {
+    name: 'columns',
+    paths: ['M12 3h7a2 2 0 0 1 2 2v14a2 2 0 0 1-2 2h-7m0-18H5a2 2 0 0 0-2 2v14a2 2 0 0 0 2 2h7m0-18v18'],
+    category: 'navigation',
+  },
+  {
+    name: 'history',
+    paths: ['M3 12a9 9 0 1 0 3-6.7L3 8', 'M3 3v5h5', 'M12 7v5l4 2'],
+    category: 'actions',
+  },
+  {
+    name: 'undo',
+    paths: ['M3 7v6h6', 'M21 17a9 9 0 0 0-9-9 9 9 0 0 0-6 2.3L3 13'],
+    category: 'actions',
+  },
+  {
+    name: 'redo',
+    paths: ['M21 7v6h-6', 'M3 17a9 9 0 0 1 9-9 9 9 0 0 1 6 2.3l3 2.7'],
+    category: 'actions',
+  },
+  {
+    name: 'link',
+    paths: ['M10 13a5 5 0 0 0 7.54.54l3-3a5 5 0 0 0-7.07-7.07l-1.72 1.71', 'M14 11a5 5 0 0 0-7.54-.54l-3 3a5 5 0 0 0 7.07 7.07l1.71-1.71'],
+    category: 'actions',
+  },
+  {
+    name: 'sliders',
+    paths: ['M4 21v-7M4 10V3M12 21v-9M12 8V3M20 21v-5M20 12V3M1 14h6M9 8h6M17 16h6'],
+    category: 'actions',
+  },
+  {
+    name: 'chevron-up',
+    paths: ['m18 15-6-6-6 6'],
+    category: 'arrows',
+  },
 ];

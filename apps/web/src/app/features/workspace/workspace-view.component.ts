@@ -107,7 +107,7 @@ import { PageBreadcrumbsComponent } from '../page/page-breadcrumbs.component';
     }
   `,
   styles: `
-    .ws-view { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.5rem; }
+    .ws-view { max-width: min(100%, 1160px); margin: 0 auto; display: flex; flex-direction: column; gap: 1.35rem; }
     .view-header { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: flex-start; gap: 1rem; }
     h1 { margin: 0; font-size: clamp(1.5rem, 2.5vw, 1.9rem); letter-spacing: -0.025em; }
     .desc { margin: 0.35rem 0 0; color: var(--trz-text-muted); font-size: 0.92rem; }

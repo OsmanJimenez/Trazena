@@ -101,7 +101,7 @@ import { PageExportDialogComponent, type ExportDialogData } from '../export/page
     }
   `,
   styles: `
-    .org-view { max-width: 920px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.65rem; }
+    .org-view { max-width: min(100%, 1160px); margin: 0 auto; display: flex; flex-direction: column; gap: 1.45rem; }
     .view-header { display: flex; flex-wrap: wrap; justify-content: space-between; gap: 1rem; align-items: flex-start; }
     .eyebrow { font-size: 0.76rem; font-family: var(--trz-font-mono); color: var(--trz-text-subtle); }
     h1 { margin: 0.2rem 0 0; font-size: clamp(1.5rem, 2.5vw, 1.9rem); letter-spacing: -0.025em; }

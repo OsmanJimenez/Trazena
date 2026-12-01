@@ -68,7 +68,7 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
             appearance="standard"
             size="small"
             aria-label="Ocultar panel lateral"
-            (click)="sidebarOpen.set(false)"
+            (click)="toggleSidebar(false)"
           >
             <atr-icon name="sidebar" size="small" />
           </button>
@@ -285,19 +285,23 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
                 appearance="standard"
                 size="small"
                 aria-label="Abrir panel lateral"
-                (click)="sidebarOpen.set(!sidebarOpen())"
+                (click)="toggleSidebar()"
               >
                 <atr-icon name="menu" size="small" />
               </button>
             }
-            <span class="mode-dot" [class.is-remote]="sync.isOnline()">
+            <span
+              class="mode-dot"
+              [class.is-remote]="sync.isOnline()"
+              [title]="sync.isOnline() ? 'Local-First (en línea)' : 'Sin conexión (bóveda local)'"
+            >
               <span class="dot"></span>
               <span class="mode-text">{{ sync.isOnline() ? 'Local-First' : 'Sin conexión' }}</span>
             </span>
 
             @if (updater.status() === 'ready') {
               <button atrButton type="button" size="small" appearance="outlined" (click)="updater.applyUpdateNow()">
-                Actualizar app
+                Actualizar
               </button>
             }
           </div>
@@ -308,10 +312,13 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
               type="button"
               size="small"
               appearance="text"
+              class="topbar-action-btn"
               title="Paleta de comandos (Ctrl+Shift+P)"
+              aria-label="Paleta de comandos"
               (click)="openCommandPalette()"
             >
-              Comandos
+              <atr-icon name="command" size="small" />
+              <span class="topbar-btn-label">Comandos</span>
             </button>
 
             <button
@@ -319,10 +326,13 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
               type="button"
               size="small"
               appearance="text"
+              class="topbar-action-btn"
               title="Búsqueda rápida (Ctrl+K)"
+              aria-label="Búsqueda rápida"
               (click)="openQuickSearch()"
             >
-              Buscar
+              <atr-icon name="search" size="small" />
+              <span class="topbar-btn-label">Buscar</span>
             </button>
 
             <button
@@ -330,10 +340,13 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
               type="button"
               size="small"
               appearance="outlined"
+              class="sync-btn"
               [loading]="sync.state() === 'syncing'"
+              title="Sincronizar con la nube"
               (click)="triggerOneClickSync()"
             >
-              Sincronizar@if (sync.pendingCount() > 0) { ({{ sync.pendingCount() }}) }
+              <atr-icon name="rotate-ccw" size="small" />
+              <span class="sync-label">Sincronizar</span>@if (sync.pendingCount() > 0) { <span class="sync-count">({{ sync.pendingCount() }})</span> }
             </button>
 
             <button
@@ -396,10 +409,18 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
   styles: `
     .shell {
       display: grid;
-      grid-template-columns: 264px 1fr;
+      grid-template-columns: 260px 1fr;
       height: 100dvh;
       overflow: hidden;
       background: var(--trz-bg);
+      transition: grid-template-columns 180ms ease;
+    }
+
+    @media (prefers-reduced-motion: reduce) {
+      .shell,
+      .sidebar {
+        transition: none !important;
+      }
     }
 
     .shell.sidebar-closed:not(.is-mobile) {
@@ -742,14 +763,15 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
 
     /* Level 1 Ribbon: Global application chrome */
     .topbar {
-      height: 52px;
-      padding: 0 1.25rem;
-      border-bottom: 1px solid var(--trz-border-strong);
+      height: var(--trz-topbar-height);
+      padding: 0 1rem;
+      padding-top: env(safe-area-inset-top, 0px);
+      border-bottom: 1px solid var(--trz-border);
       background: var(--trz-bg-elevated);
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 0.75rem;
+      gap: 0.5rem;
       flex-shrink: 0;
       z-index: 15;
     }
@@ -758,28 +780,34 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
     .topbar-right {
       display: flex;
       align-items: center;
-      gap: 0.5rem;
+      gap: 0.35rem;
       min-width: 0;
     }
 
     .mode-dot {
       display: inline-flex;
       align-items: center;
-      gap: 0.4rem;
-      font-size: 0.76rem;
+      gap: 0.38rem;
+      font-size: 0.75rem;
       color: var(--trz-text-subtle);
       font-weight: 500;
+      white-space: nowrap;
 
       .dot {
         width: 7px;
         height: 7px;
         border-radius: 50%;
         background: var(--trz-text-subtle);
+        flex-shrink: 0;
       }
 
       &.is-remote .dot {
         background: var(--trz-success);
       }
+    }
+
+    .sync-count {
+      font-variant-numeric: tabular-nums;
     }
 
     .user-badge {
@@ -827,7 +855,8 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       flex: 1;
       min-width: 0;
       overflow-y: auto;
-      padding: 2rem 2.5rem;
+      overflow-x: hidden;
+      padding: clamp(0.75rem, 2vw, 1.35rem) clamp(0.85rem, 3vw, 2.25rem) calc(2.5rem + env(safe-area-inset-bottom, 0px));
     }
 
     .shell.is-mobile {
@@ -836,7 +865,7 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       .sidebar {
         position: fixed;
         inset: 0 auto 0 0;
-        width: min(290px, 84vw);
+        width: min(296px, 84vw);
         box-shadow: var(--trz-shadow-md);
       }
 
@@ -846,15 +875,32 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       }
 
       .topbar {
-        padding: 0 0.75rem;
+        padding: 0 0.65rem;
       }
 
       .user-badge {
         display: none;
       }
+    }
 
-      .content-area {
-        padding: 1.25rem 1rem 3rem;
+    @media (max-width: 640px) {
+      .mode-text,
+      .topbar-btn-label {
+        display: none;
+      }
+
+      .topbar-action-btn {
+        min-width: 32px !important;
+        padding: 0.3rem 0.42rem !important;
+      }
+
+      .sync-label {
+        display: none;
+      }
+
+      .sync-btn {
+        min-width: 32px !important;
+        padding: 0.3rem 0.48rem !important;
       }
     }
   `,
@@ -881,7 +927,7 @@ export class AppShellComponent implements OnInit {
   protected readonly isMobile = signal(
     typeof window !== 'undefined' ? window.innerWidth <= 900 : false,
   );
-  protected readonly sidebarOpen = signal(!this.isMobile());
+  protected readonly sidebarOpen = signal(this.readInitialSidebarOpen());
   protected readonly selectedOrgId = signal<string>('');
   protected readonly searchQuery = signal('');
   protected readonly searchResults = signal<SearchResultItem[]>([]);
@@ -922,7 +968,7 @@ export class AppShellComponent implements OnInit {
       const mql = window.matchMedia('(max-width: 900px)');
       const onChange = (e: MediaQueryListEvent) => {
         this.isMobile.set(e.matches);
-        this.sidebarOpen.set(!e.matches);
+        this.sidebarOpen.set(e.matches ? false : this.readDesktopSidebarPref());
       };
       mql.addEventListener('change', onChange);
 
@@ -970,7 +1016,7 @@ export class AppShellComponent implements OnInit {
   private async dispatchShortcut(cmd: string): Promise<void> {
     if (cmd === 'open_command_palette') this.openCommandPalette();
     else if (cmd === 'open_quick_search') this.openQuickSearch();
-    else if (cmd === 'toggle_sidebar') this.sidebarOpen.update((v) => !v);
+    else if (cmd === 'toggle_sidebar') this.toggleSidebar();
     else if (cmd === 'split_right') this.tabs.splitRight();
     else if (cmd === 'close_split') this.tabs.closeSplit();
     else if (cmd === 'open_explorer') await this.router.navigateByUrl('/explore');
@@ -1163,6 +1209,32 @@ export class AppShellComponent implements OnInit {
         message: res.errorMessage ?? 'Error al sincronizar.',
         tone: 'error',
       });
+    }
+  }
+
+  protected toggleSidebar(open?: boolean): void {
+    const next = open ?? !this.sidebarOpen();
+    this.sidebarOpen.set(next);
+    if (!this.isMobile()) {
+      try {
+        localStorage.setItem('trazena_sidebar_open', next ? '1' : '0');
+      } catch {
+        // Ignore storage restrictions
+      }
+    }
+  }
+
+  private readInitialSidebarOpen(): boolean {
+    if (this.isMobile()) return false;
+    return this.readDesktopSidebarPref();
+  }
+
+  private readDesktopSidebarPref(): boolean {
+    try {
+      const saved = localStorage.getItem('trazena_sidebar_open');
+      return saved === null ? true : saved === '1';
+    } catch {
+      return true;
     }
   }
 
