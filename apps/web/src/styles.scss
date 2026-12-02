@@ -131,6 +131,29 @@ body {
   scrollbar-color: var(--trz-border-strong) transparent;
 }
 
+/* In-document non-destructive search highlights & section jump flash */
+mark.trz-find-hit {
+  background: color-mix(in srgb, var(--trz-warning) 35%, transparent);
+  color: inherit;
+  border-radius: 3px;
+  padding: 0 2px;
+}
+
+mark.trz-find-hit.is-current {
+  background: var(--trz-accent);
+  color: #ffffff;
+  box-shadow: 0 0 0 2px var(--trz-accent-soft);
+}
+
+@keyframes trz-heading-pulse {
+  0% { background: var(--trz-accent-soft); border-radius: 6px; }
+  100% { background: transparent; }
+}
+
+.trz-heading-flash {
+  animation: trz-heading-pulse 1.4s ease-out;
+}
+
 /* Rich Markdown Preview (Read Mode — fluid workspace with comfortable prose measure) */
 .trz-md-preview {
   color: var(--trz-text);

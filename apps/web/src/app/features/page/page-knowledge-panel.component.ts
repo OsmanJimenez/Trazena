@@ -1,7 +1,9 @@
 import {
   ChangeDetectionStrategy,
   Component,
+  DestroyRef,
   computed,
+  effect,
   inject,
   input,
   signal,
@@ -122,7 +124,12 @@ import { KnowledgeStore } from '../../core/state/knowledge.store';
               <ul class="toc-list">
                 @for (h of toc(); track h.id) {
                   <li [style.paddingLeft.px]="(h.level - 1) * 12">
-                    <button type="button" class="toc-btn" (click)="scrollToHeading(h.text)">
+                    <button
+                      type="button"
+                      class="toc-btn"
+                      [class.is-active]="activeHeading() === h.text"
+                      (click)="scrollToHeading(h.text)"
+                    >
                       {{ h.text }}
                     </button>
                   </li>
@@ -203,8 +210,10 @@ import { KnowledgeStore } from '../../core/state/knowledge.store';
     .toc-list, .bl-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 0.2rem; }
     .toc-btn {
       appearance: none; border: 0; background: transparent; color: var(--trz-text-muted);
-      font: inherit; font-size: 0.8rem; cursor: pointer; text-align: left; padding: 0.1rem 0;
-      &:hover { color: var(--trz-accent); text-decoration: underline; }
+      font: inherit; font-size: 0.8rem; cursor: pointer; text-align: left; padding: 0.14rem 0.35rem;
+      border-radius: 4px; border-left: 2px solid transparent;
+      &:hover { color: var(--trz-accent); background: var(--trz-bg-hover); }
+      &.is-active { color: var(--trz-accent); border-left-color: var(--trz-accent); font-weight: 600; background: var(--trz-accent-soft); }
     }
     .bl-list a { color: var(--trz-accent); text-decoration: none; font-size: 0.82rem; &:hover { text-decoration: underline; } }
     .empty-bl { margin: 0; font-size: 0.78rem; color: var(--trz-text-subtle); }
@@ -218,12 +227,57 @@ export class PageKnowledgePanelComponent {
   protected readonly meta = inject(KnowledgeMetaService);
   private readonly search = inject(SearchEngineService);
   private readonly snackbar = inject(AtralumeSnackbar);
+  private readonly destroyRef = inject(DestroyRef);
 
   protected newTagName = '';
   protected readonly addingProp = signal(false);
+  protected readonly activeHeading = signal<string | null>(null);
   protected newPropName = '';
   protected newPropType: PropertyType = 'text';
   protected newPropOptions = '';
+  private headingObserver: IntersectionObserver | null = null;
+
+  constructor() {
+    effect((onCleanup) => {
+      const headings = this.toc();
+      this.headingObserver?.disconnect();
+      this.headingObserver = null;
+      if (typeof IntersectionObserver === 'undefined' || headings.length === 0) return;
+
+      const timer = setTimeout(() => {
+        const selector =
+          '.trz-md-preview h1, .trz-md-preview h2, .trz-md-preview h3, .trz-md-preview h4, .trz-md-preview h5, .trz-md-preview h6, ' +
+          '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6';
+        const els = Array.from(document.querySelectorAll<HTMLElement>(selector));
+        if (els.length === 0) return;
+
+        this.headingObserver = new IntersectionObserver(
+          (entries) => {
+            const visible = entries
+              .filter((e) => e.isIntersecting)
+              .sort((a, b) => a.boundingClientRect.top - b.boundingClientRect.top);
+            if (visible[0]) {
+              const text = (visible[0].target.textContent ?? '').trim();
+              if (text) this.activeHeading.set(text);
+            }
+          },
+          { rootMargin: '-10% 0px -70% 0px', threshold: 0.1 },
+        );
+        for (const el of els) this.headingObserver.observe(el);
+      }, 120);
+
+      onCleanup(() => {
+        clearTimeout(timer);
+        this.headingObserver?.disconnect();
+        this.headingObserver = null;
+      });
+    });
+
+    this.destroyRef.onDestroy(() => {
+      this.headingObserver?.disconnect();
+      this.headingObserver = null;
+    });
+  }
 
   protected readonly pageTags = computed(() => this.meta.getTagsForPage(this.page().id));
   protected readonly orgProps = computed(() =>

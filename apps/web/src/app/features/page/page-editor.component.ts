@@ -147,28 +147,49 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
         />
       }
 
-      @if (editing() && findBarOpen()) {
-        <div class="find-bar" role="region" aria-label="Buscar y reemplazar en el documento">
+      @if (findBarOpen()) {
+        <div class="find-bar" role="region" aria-label="Buscar en el documento">
           <input
             type="text"
-            placeholder="Buscar texto…"
+            placeholder="Buscar en este documento…"
+            aria-label="Texto a buscar"
             [ngModel]="findQuery()"
-            (ngModelChange)="findQuery.set($event)"
+            (ngModelChange)="onFindQueryChange($event)"
+            (keydown.enter)="stepReadMatch($any($event).shiftKey ? -1 : 1)"
+            (keydown.escape)="closeFindBar()"
           />
-          <input
-            type="text"
-            placeholder="Reemplazar por…"
-            [ngModel]="replaceQuery()"
-            (ngModelChange)="replaceQuery.set($event)"
-          />
+          @if (editing()) {
+            <input
+              type="text"
+              placeholder="Reemplazar por…"
+              aria-label="Texto de reemplazo"
+              [ngModel]="replaceQuery()"
+              (ngModelChange)="replaceQuery.set($event)"
+            />
+          }
           <label class="case-toggle">
-            <input type="checkbox" [ngModel]="findCaseSensitive()" (ngModelChange)="findCaseSensitive.set($event)" />
+            <input
+              type="checkbox"
+              [ngModel]="findCaseSensitive()"
+              (ngModelChange)="findCaseSensitive.set($event); refreshReadHighlights()"
+            />
             <span>Aa</span>
           </label>
-          <span class="match-count">{{ matchCount() }} coinc.</span>
-          <button atrButton type="button" size="small" appearance="outlined" (click)="replaceNext()">Reemplazar</button>
-          <button atrButton type="button" size="small" appearance="outlined" (click)="replaceAll()">Todas</button>
-          <button atrButton type="button" size="small" appearance="text" (click)="findBarOpen.set(false)">Cerrar</button>
+          <span class="match-count">
+            @if (!editing() && readMatchCount() > 0) {
+              {{ activeReadMatch() + 1 }} / {{ readMatchCount() }}
+            } @else {
+              {{ matchCount() }} coinc.
+            }
+          </span>
+          @if (!editing()) {
+            <button atrButton type="button" size="small" appearance="outlined" [disabled]="readMatchCount() === 0" title="Coincidencia anterior" (click)="stepReadMatch(-1)">↑</button>
+            <button atrButton type="button" size="small" appearance="outlined" [disabled]="readMatchCount() === 0" title="Coincidencia siguiente" (click)="stepReadMatch(1)">↓</button>
+          } @else {
+            <button atrButton type="button" size="small" appearance="outlined" (click)="replaceNext()">Reemplazar</button>
+            <button atrButton type="button" size="small" appearance="outlined" (click)="replaceAll()">Todas</button>
+          }
+          <button atrButton type="button" size="small" appearance="text" (click)="closeFindBar()">Cerrar</button>
         </div>
       }
 
@@ -410,6 +431,9 @@ export class PageEditorComponent implements AfterViewInit {
   readonly revision = input.required<number>();
   readonly editing = input<boolean>(false);
   readonly wideMode = input<boolean>(false);
+  readonly targetHeading = input<string | null>(null);
+  readonly initialFindQuery = input<string | null>(null);
+  readonly findTrigger = input<number>(0);
   readonly saved = output<{ revision: number; markdown: string }>();
   readonly requestEdit = output<void>();
 
@@ -448,6 +472,9 @@ export class PageEditorComponent implements AfterViewInit {
   protected readonly findQuery = signal('');
   protected readonly replaceQuery = signal('');
   protected readonly findCaseSensitive = signal(false);
+  protected readonly readMatchCount = signal(0);
+  protected readonly activeReadMatch = signal(0);
+  private lastFindTrigger = 0;
 
   protected readonly slashMenuOpen = signal(false);
   protected readonly slashFilter = signal('');
@@ -572,6 +599,36 @@ export class PageEditorComponent implements AfterViewInit {
         this.slashMenuOpen.set(false);
         this.findBarOpen.set(false);
         this.refreshPreview(this.sourceMarkdown());
+      }
+    });
+
+    // External trigger from PageView menu ("Buscar en este documento")
+    effect(() => {
+      const trig = this.findTrigger();
+      if (trig > this.lastFindTrigger) {
+        this.lastFindTrigger = trig;
+        this.findBarOpen.update((v) => !v);
+        if (!this.findBarOpen()) {
+          this.clearReadHighlights();
+        } else {
+          queueMicrotask(() => this.refreshReadHighlights());
+        }
+      }
+    });
+
+    // Direct jump to matched heading or search query from Ctrl+K Quick Search
+    effect(() => {
+      const heading = this.targetHeading();
+      const q = this.initialFindQuery();
+      const _html = this.previewHtml();
+      const _edit = this.editing();
+
+      if (heading) {
+        setTimeout(() => this.scrollToHeadingText(heading), 80);
+      } else if (q && !_edit) {
+        this.findQuery.set(q);
+        this.findBarOpen.set(true);
+        setTimeout(() => this.refreshReadHighlights(), 80);
       }
     });
 
@@ -827,6 +884,119 @@ export class PageEditorComponent implements AfterViewInit {
       this.editor.chain().focus().setHorizontalRule().run();
     } else if (id === 'date') {
       this.editor.chain().focus().insertContent(toLocalCalendarDate()).run();
+    }
+  }
+
+  protected onFindQueryChange(value: string): void {
+    this.findQuery.set(value);
+    if (!this.editing()) {
+      this.refreshReadHighlights();
+    }
+  }
+
+  protected closeFindBar(): void {
+    this.findBarOpen.set(false);
+    this.clearReadHighlights();
+  }
+
+  protected stepReadMatch(delta: number): void {
+    const host = this.previewHost()?.nativeElement;
+    if (!host) return;
+    const marks = Array.from(host.querySelectorAll<HTMLElement>('mark.trz-find-hit'));
+    if (marks.length === 0) return;
+    const next = (this.activeReadMatch() + delta + marks.length) % marks.length;
+    this.activeReadMatch.set(next);
+    marks.forEach((m, i) => m.classList.toggle('is-current', i === next));
+    marks[next]?.scrollIntoView({ behavior: 'smooth', block: 'center' });
+  }
+
+  protected refreshReadHighlights(): void {
+    this.clearReadHighlights();
+    if (this.editing() || !this.findBarOpen()) return;
+    const host = this.previewHost()?.nativeElement;
+    const q = this.findQuery().trim();
+    if (!host || q.length < 1) {
+      this.readMatchCount.set(0);
+      this.activeReadMatch.set(0);
+      return;
+    }
+
+    const escaped = q.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+    const regex = new RegExp(escaped, this.findCaseSensitive() ? 'g' : 'gi');
+    const walker = document.createTreeWalker(host, NodeFilter.SHOW_TEXT);
+    const textNodes: Text[] = [];
+    let current = walker.nextNode();
+    while (current) {
+      const parentTag = current.parentElement?.tagName;
+      if (parentTag !== 'SCRIPT' && parentTag !== 'STYLE' && current.nodeValue?.trim()) {
+        textNodes.push(current as Text);
+      }
+      current = walker.nextNode();
+    }
+
+    const marks: HTMLElement[] = [];
+    for (const node of textNodes) {
+      const val = node.nodeValue ?? '';
+      regex.lastIndex = 0;
+      if (!regex.test(val)) continue;
+      regex.lastIndex = 0;
+      const frag = document.createDocumentFragment();
+      let lastIdx = 0;
+      let match: RegExpExecArray | null;
+      while ((match = regex.exec(val)) !== null) {
+        if (match.index > lastIdx) {
+          frag.appendChild(document.createTextNode(val.slice(lastIdx, match.index)));
+        }
+        const mark = document.createElement('mark');
+        mark.className = 'trz-find-hit';
+        mark.textContent = match[0];
+        frag.appendChild(mark);
+        marks.push(mark);
+        lastIdx = match.index + match[0].length;
+        if (match[0].length === 0) break;
+      }
+      if (lastIdx < val.length) {
+        frag.appendChild(document.createTextNode(val.slice(lastIdx)));
+      }
+      node.parentNode?.replaceChild(frag, node);
+    }
+
+    this.readMatchCount.set(marks.length);
+    this.activeReadMatch.set(0);
+    if (marks[0]) {
+      marks[0].classList.add('is-current');
+      marks[0].scrollIntoView({ behavior: 'smooth', block: 'center' });
+    }
+  }
+
+  private clearReadHighlights(): void {
+    const host = this.previewHost()?.nativeElement;
+    if (!host) return;
+    const marks = Array.from(host.querySelectorAll<HTMLElement>('mark.trz-find-hit'));
+    for (const mark of marks) {
+      const parent = mark.parentNode;
+      if (!parent) continue;
+      parent.replaceChild(document.createTextNode(mark.textContent ?? ''), mark);
+      parent.normalize();
+    }
+    this.readMatchCount.set(0);
+    this.activeReadMatch.set(0);
+  }
+
+  private scrollToHeadingText(headingText: string): void {
+    const targetNorm = headingText.trim().toLowerCase();
+    const selector = this.editing()
+      ? '.ProseMirror h1, .ProseMirror h2, .ProseMirror h3, .ProseMirror h4, .ProseMirror h5, .ProseMirror h6'
+      : '.trz-md-preview h1, .trz-md-preview h2, .trz-md-preview h3, .trz-md-preview h4, .trz-md-preview h5, .trz-md-preview h6';
+    const headings = document.querySelectorAll<HTMLElement>(selector);
+    for (const el of Array.from(headings)) {
+      if ((el.textContent ?? '').trim().toLowerCase() === targetNorm) {
+        el.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        el.classList.remove('trz-heading-flash');
+        void el.offsetWidth;
+        el.classList.add('trz-heading-flash');
+        break;
+      }
     }
   }
 

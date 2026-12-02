@@ -22,6 +22,7 @@
 | Inicio en 1 columna con rutas técnicas y sin captura rápida | Grid 2 columnas por prioridad, CTA `+ Nueva página` y breadcrumbs legibles | `home-dashboard.component.ts` | Playwright `1440×900` y `390×844` |
 | Sidebar mezclando niveles de IA | Separación en Navegación primaria, Ámbito de organización, Herramientas y Sistema | `app-shell.component.ts` | Playwright claro/oscuro y móvil |
 | Jerga técnica (`Outbox`, `Local-First`) en UI | Lenguaje orientado a tarea diferenciando guardado local vs pendiente de sincronizar | `app-shell.component.ts`, `home-dashboard.component.ts` | Revisión UI + Playwright |
+| Búsqueda técnica débil (`camelCase`, código, escaneo `O(N)`, sin persistencia de índice ni búsqueda en lectura) | Tokenizador técnico + snapshot MiniSearch en IndexedDB `meta` + filtros de ámbito en `Ctrl+K` + salto directo a encabezado + búsqueda interna en modo lectura + seguimiento de encabezado activo en TOC + bloqueo de binarios al pegar | `search-tokenizer.util.ts`, `search-engine.service.ts`, `quick-search-dialog.component.ts`, `page-view.component.ts`, `page-editor.component.ts`, `page-knowledge-panel.component.ts`, `notion-paste.util.ts` | `node --test` (12 consultas técnicas + round-trip JSON), benchmark 100–10k docs, Playwright `1440×900` y `390×844` |
 
 ---
 

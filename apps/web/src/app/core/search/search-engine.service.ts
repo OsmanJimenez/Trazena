@@ -15,6 +15,28 @@ import { KnowledgeMetaService } from '../knowledge/knowledge-meta.service';
 import { KnowledgeStore } from '../state/knowledge.store';
 import { IndexedDbService } from '../storage/indexeddb.service';
 import { TrazenaSyncService } from '../sync/trazena-sync.service';
+import {
+  normalizeSearchTerm,
+  processSearchTerm,
+  technicalTokenize,
+} from './search-tokenizer.util';
+
+const SEARCH_INDEX_META_KEY = 'trazena_search_index_v2';
+const SEARCH_INDEX_SCHEMA_VERSION = 2;
+
+export type SearchIndexStatus = 'idle' | 'indexing' | 'ready';
+
+export interface QuickSearchScope {
+  organizationId?: string | null;
+  workspaceId?: string | null;
+}
+
+interface PersistedSearchSnapshot {
+  schemaVersion: number;
+  pageCount: number;
+  latestUpdatedAt: string;
+  serializedIndex: string;
+}
 
 interface IndexedDoc {
   id: string;
@@ -48,13 +70,6 @@ export interface GroupedExplorerResults {
   items: EnrichedSearchResult[];
 }
 
-function normalizeTerm(term: string): string {
-  return term
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase();
-}
-
 function escapeHtml(value: string): string {
   return value
     .replace(/&/g, '&amp;')
@@ -64,10 +79,32 @@ function escapeHtml(value: string): string {
     .replace(/'/g, '&#39;');
 }
 
+const MINISEARCH_OPTIONS = {
+  fields: ['title', 'headings', 'tagsText', 'propertiesText', 'orgName', 'wsName', 'markdown'],
+  storeFields: ['organizationId', 'workspaceId', 'title'],
+  tokenize: technicalTokenize,
+  processTerm: processSearchTerm,
+  searchOptions: {
+    boost: {
+      title: 5,
+      headings: 3.4,
+      tagsText: 2.8,
+      propertiesText: 2.2,
+      orgName: 1.5,
+      wsName: 1.4,
+      markdown: 1,
+    },
+    prefix: true,
+    fuzzy: 0.2,
+    combineWith: 'AND' as const,
+  },
+};
+
 /**
- * Local-First Full-Text Search & Content Explorer Engine powered by MiniSearch.
- * Works 100% offline from IndexedDB, supports Spanish accent folding, weighted ranking,
- * incremental index updates, AND/OR filters, sorting, grouping, and XSS-safe snippets.
+ * Local-First Full-Text & Technical Search Engine powered by MiniSearch.
+ * Works 100% offline from IndexedDB, supports Spanish/English accent folding,
+ * technical identifier tokenization (camelCase, snake_case, kebab-case, paths, error codes),
+ * derived index persistence in IndexedDB, incremental updates, and XSS-safe code-aware snippets.
  */
 @Injectable({ providedIn: 'root' })
 export class SearchEngineService {
@@ -79,43 +116,76 @@ export class SearchEngineService {
   private miniSearch: MiniSearch<IndexedDoc> | null = null;
   private contentCache = new Map<string, string>();
   private indexBuilt = false;
+  private persistTimer: ReturnType<typeof setTimeout> | null = null;
 
   private readonly _recentQueries = signal<string[]>([]);
+  private readonly _indexStatus = signal<SearchIndexStatus>('idle');
+  private readonly _indexedCount = signal(0);
+
   readonly recentQueries = this._recentQueries.asReadonly();
+  readonly indexStatus = this._indexStatus.asReadonly();
+  readonly indexedCount = this._indexedCount.asReadonly();
 
   private createIndex(): MiniSearch<IndexedDoc> {
-    return new MiniSearch<IndexedDoc>({
-      fields: ['title', 'headings', 'tagsText', 'propertiesText', 'orgName', 'wsName', 'markdown'],
-      storeFields: ['organizationId', 'workspaceId', 'title'],
-      processTerm: (term) => {
-        const clean = normalizeTerm(term).replace(/^[^a-z0-9]+|[^a-z0-9]+$/g, '');
-        return clean.length >= 2 ? clean : null;
-      },
-      searchOptions: {
-        boost: {
-          title: 5,
-          headings: 3.2,
-          tagsText: 2.8,
-          propertiesText: 2.2,
-          orgName: 1.6,
-          wsName: 1.5,
-          markdown: 1,
-        },
-        prefix: true,
-        fuzzy: 0.2,
-        combineWith: 'AND',
-      },
-    });
+    return new MiniSearch<IndexedDoc>(MINISEARCH_OPTIONS);
+  }
+
+  private computeCorpusFingerprint(): { pageCount: number; latestUpdatedAt: string } {
+    let pageCount = 0;
+    let latestUpdatedAt = '';
+    for (const p of this.store.pages()) {
+      if (p.status === 'deleted') continue;
+      pageCount++;
+      if (p.updatedAt > latestUpdatedAt) latestUpdatedAt = p.updatedAt;
+    }
+    return { pageCount, latestUpdatedAt };
   }
 
   async ensureIndex(): Promise<void> {
     await this.store.initialize();
     await this.meta.initialize();
     if (this.indexBuilt && this.miniSearch) return;
+
+    this._indexStatus.set('indexing');
+    try {
+      const restored = await this.tryRestorePersistedIndex();
+      if (restored) {
+        this._indexStatus.set('ready');
+        return;
+      }
+    } catch {
+      // Corrupted derived snapshot: wipe snapshot only (never touches documents) and rebuild cleanly
+      await this.idb.delete('meta', SEARCH_INDEX_META_KEY).catch(() => undefined);
+    }
+
     await this.rebuildIndex();
   }
 
+  private async tryRestorePersistedIndex(): Promise<boolean> {
+    const stored = await this.idb.getByKey<{ key: string; value: PersistedSearchSnapshot }>(
+      'meta',
+      SEARCH_INDEX_META_KEY,
+    );
+    const snap = stored?.value;
+    if (!snap || snap.schemaVersion !== SEARCH_INDEX_SCHEMA_VERSION || !snap.serializedIndex) {
+      return false;
+    }
+    const fp = this.computeCorpusFingerprint();
+    if (snap.pageCount !== fp.pageCount || snap.latestUpdatedAt !== fp.latestUpdatedAt) {
+      return false;
+    }
+
+    const loaded = MiniSearch.loadJSON<IndexedDoc>(snap.serializedIndex, MINISEARCH_OPTIONS);
+    const contents = await this.idb.getAll<PageContent>('page_contents');
+    this.contentCache = new Map(contents.map((c) => [c.pageId, c.markdown]));
+    this.miniSearch = loaded;
+    this.indexBuilt = true;
+    this._indexedCount.set(loaded.documentCount);
+    return true;
+  }
+
   async rebuildIndex(): Promise<void> {
+    this._indexStatus.set('indexing');
     this.miniSearch = this.createIndex();
     const contents = await this.idb.getAll<PageContent>('page_contents');
     this.contentCache = new Map(contents.map((c) => [c.pageId, c.markdown]));
@@ -127,6 +197,9 @@ export class SearchEngineService {
     }
     this.miniSearch.addAll(docs);
     this.indexBuilt = true;
+    this._indexedCount.set(this.miniSearch.documentCount);
+    this._indexStatus.set('ready');
+    this.schedulePersistSnapshot();
   }
 
   /**
@@ -141,12 +214,40 @@ export class SearchEngineService {
     if (page.status !== 'deleted') {
       this.miniSearch.add(this.buildDoc(page, markdown));
     }
+    this._indexedCount.set(this.miniSearch.documentCount);
+    this.schedulePersistSnapshot();
   }
 
   removePage(pageId: string): void {
     this.contentCache.delete(pageId);
     if (this.miniSearch?.has(pageId)) {
       this.miniSearch.discard(pageId);
+      this._indexedCount.set(this.miniSearch.documentCount);
+      this.schedulePersistSnapshot();
+    }
+  }
+
+  private schedulePersistSnapshot(): void {
+    if (this.persistTimer) clearTimeout(this.persistTimer);
+    this.persistTimer = setTimeout(() => {
+      this.persistTimer = null;
+      void this.persistSnapshotNow();
+    }, 800);
+  }
+
+  private async persistSnapshotNow(): Promise<void> {
+    if (!this.miniSearch || !this.indexBuilt) return;
+    try {
+      const fp = this.computeCorpusFingerprint();
+      const snap: PersistedSearchSnapshot = {
+        schemaVersion: SEARCH_INDEX_SCHEMA_VERSION,
+        pageCount: fp.pageCount,
+        latestUpdatedAt: fp.latestUpdatedAt,
+        serializedIndex: JSON.stringify(this.miniSearch),
+      };
+      await this.idb.put('meta', { key: SEARCH_INDEX_META_KEY, value: snap });
+    } catch {
+      // Derived cache failure is always non-fatal
     }
   }
 
@@ -158,11 +259,32 @@ export class SearchEngineService {
     );
   }
 
-  async quickSearch(query: string, limit = 15): Promise<EnrichedSearchResult[]> {
+  async quickSearch(
+    query: string,
+    limit = 15,
+    scope?: QuickSearchScope,
+  ): Promise<EnrichedSearchResult[]> {
     await this.ensureIndex();
+    const conditions: FilterCondition[] = [];
+    if (scope?.organizationId) {
+      conditions.push({
+        id: 'scope-org',
+        field: 'organizationId',
+        operator: 'equals',
+        value: scope.organizationId,
+      });
+    }
+    if (scope?.workspaceId) {
+      conditions.push({
+        id: 'scope-ws',
+        field: 'workspaceId',
+        operator: 'equals',
+        value: scope.workspaceId,
+      });
+    }
     const results = await this.executeExplorerQuery({
       query,
-      filterGroup: { combinator: 'AND', conditions: [] },
+      filterGroup: { combinator: 'AND', conditions },
       sortBy: query.trim() ? 'relevance' : 'updated_desc',
       includeArchived: false,
     });
@@ -180,15 +302,18 @@ export class SearchEngineService {
     const scoreMap = new Map<string, number>();
 
     if (q.length >= 1 && this.miniSearch) {
-      // Exact/prefix pass first (higher weight), then fuzzy fallback
-      const exactHits = this.miniSearch.search(q, { fuzzy: false, prefix: true });
+      // 1. Exact/prefix pass first (higher relevance weight)
+      const exactHits = this.miniSearch.search(q, { fuzzy: false, prefix: true, combineWith: 'AND' });
       for (const hit of exactHits) {
-        scoreMap.set(hit.id, hit.score * 2);
+        scoreMap.set(hit.id, hit.score * 2.5);
       }
-      const fuzzyHits = this.miniSearch.search(q, { fuzzy: 0.2, prefix: true, combineWith: 'OR' });
-      for (const hit of fuzzyHits) {
-        if (!scoreMap.has(hit.id)) {
-          scoreMap.set(hit.id, hit.score);
+      // 2. Fuzzy + OR fallback only when exact/prefix results are sparse
+      if (exactHits.length < 25) {
+        const fuzzyHits = this.miniSearch.search(q, { fuzzy: 0.2, prefix: true, combineWith: 'OR' });
+        for (const hit of fuzzyHits) {
+          if (!scoreMap.has(hit.id)) {
+            scoreMap.set(hit.id, hit.score);
+          }
         }
       }
     }
@@ -203,6 +328,10 @@ export class SearchEngineService {
       (c) => c.field === 'status',
     );
 
+    // Avoid O(N) full-corpus substring scans on every keystroke; only fall back if MiniSearch had 0 hits
+    const allowSubstringFallback = q.length >= 2 && scoreMap.size === 0;
+    const normQ = allowSubstringFallback ? normalizeSearchTerm(q) : '';
+
     const results: EnrichedSearchResult[] = [];
 
     for (const page of this.store.pages()) {
@@ -211,22 +340,21 @@ export class SearchEngineService {
         continue;
       }
 
+      let score = scoreMap.get(page.id) ?? 0;
+      if (q.length >= 1 && score === 0) {
+        if (!allowSubstringFallback) continue;
+        const mdFallback = this.contentCache.get(page.id) ?? '';
+        const inTitle = normalizeSearchTerm(page.title).includes(normQ);
+        const inMd = normalizeSearchTerm(mdFallback).includes(normQ);
+        if (!inTitle && !inMd) continue;
+        score = inTitle ? 25 : 5;
+      }
+
       const org = orgMap.get(page.organizationId);
       const ws = wsMap.get(page.workspaceId);
       if (!org || !ws) continue;
 
       const md = this.contentCache.get(page.id) ?? '';
-      let score = scoreMap.get(page.id) ?? 0;
-
-      // Substring fallback for technical tokens / short queries
-      if (q.length >= 1 && score === 0) {
-        const normQ = normalizeTerm(q);
-        const inTitle = normalizeTerm(page.title).includes(normQ);
-        const inMd = normalizeTerm(md).includes(normQ);
-        if (!inTitle && !inMd) continue;
-        score = inTitle ? 25 : 5;
-      }
-
       const tags = this.meta.getTagsForPage(page.id);
       const isFav = this.meta.isFavorite(page.id);
       const isPending = pendingIds.has(page.id);
@@ -383,8 +511,8 @@ export class SearchEngineService {
       return c.operator === 'not_equals' ? !has : has;
     }
     if (c.field === 'title' || c.field === 'content') {
-      const hay = normalizeTerm(c.field === 'title' ? page.title : markdown);
-      const needle = normalizeTerm(val);
+      const hay = normalizeSearchTerm(c.field === 'title' ? page.title : markdown);
+      const needle = normalizeSearchTerm(val);
       if (c.operator === 'equals') return hay === needle;
       if (c.operator === 'not_contains') return !hay.includes(needle);
       return hay.includes(needle);
@@ -407,11 +535,11 @@ export class SearchEngineService {
       if (c.operator === 'is_true') return pv === true;
       if (c.operator === 'is_false') return pv !== true;
       if (Array.isArray(pv)) {
-        const has = pv.some((x) => normalizeTerm(x) === normalizeTerm(val));
+        const has = pv.some((x) => normalizeSearchTerm(x) === normalizeSearchTerm(val));
         return c.operator === 'not_equals' ? !has : has;
       }
-      const str = normalizeTerm(String(pv ?? ''));
-      const needle = normalizeTerm(val);
+      const str = normalizeSearchTerm(String(pv ?? ''));
+      const needle = normalizeSearchTerm(val);
       if (c.operator === 'equals') return str === needle;
       if (c.operator === 'not_equals') return str !== needle;
       if (c.operator === 'not_contains') return !str.includes(needle);
@@ -449,8 +577,10 @@ export class SearchEngineService {
     markdown: string,
     query: string,
   ): { snippetHtml: string; matchedHeading: string | null } {
+    // Preserve code block content (strip only fence markers) so technical matches appear in snippets
     const plain = markdown
-      .replace(/```[\s\S]*?```/g, ' ')
+      .replace(/```[a-z0-9_-]*\s*/gi, ' ')
+      .replace(/```/g, ' ')
       .replace(/[#>*_`~]+/g, ' ')
       .replace(/\s+/g, ' ')
       .trim();
@@ -459,30 +589,48 @@ export class SearchEngineService {
       return { snippetHtml: escapeHtml(plain.slice(0, 160)), matchedHeading: null };
     }
 
-    const normQ = normalizeTerm(query);
+    const normQ = normalizeSearchTerm(query);
     const headings = this.meta.extractTocHeadings(markdown);
+    const queryTokens = technicalTokenize(query);
     const matchedHeading =
-      headings.find((h) => normalizeTerm(h.text).includes(normQ))?.text ?? null;
+      headings.find((h) => {
+        const normH = normalizeSearchTerm(h.text);
+        return normH.includes(normQ) || queryTokens.some((t) => t.length >= 3 && normH.includes(t));
+      })?.text ?? null;
 
-    const normPlain = normalizeTerm(plain);
-    const idx = normPlain.indexOf(normQ);
+    const normPlain = normalizeSearchTerm(plain);
+    let idx = normPlain.indexOf(normQ);
+    if (idx < 0) {
+      for (const tok of queryTokens) {
+        idx = normPlain.indexOf(tok);
+        if (idx >= 0) break;
+      }
+    }
+
     let excerpt: string;
     if (idx >= 0) {
       const start = Math.max(0, idx - 55);
-      const end = Math.min(plain.length, idx + query.length + 105);
+      const end = Math.min(plain.length, idx + Math.max(query.length, 16) + 105);
       excerpt = (start > 0 ? '…' : '') + plain.slice(start, end) + (end < plain.length ? '…' : '');
     } else {
       excerpt = plain.slice(0, 160);
     }
 
     const escaped = escapeHtml(excerpt);
-    const terms = query
-      .split(/\s+/)
-      .filter((t) => t.length >= 2)
+    const highlightTerms = Array.from(
+      new Set(
+        [...query.split(/\s+/), ...queryTokens]
+          .map((t) => t.trim())
+          .filter((t) => t.length >= 2),
+      ),
+    )
+      .sort((a, b) => b.length - a.length)
+      .slice(0, 8)
       .map((t) => t.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'));
-    if (terms.length === 0) return { snippetHtml: escaped, matchedHeading };
 
-    const regex = new RegExp(`(${terms.join('|')})`, 'gi');
+    if (highlightTerms.length === 0) return { snippetHtml: escaped, matchedHeading };
+
+    const regex = new RegExp(`(${highlightTerms.join('|')})`, 'gi');
     const highlighted = escaped.replace(regex, '<mark>$1</mark>');
     return { snippetHtml: highlighted, matchedHeading };
   }

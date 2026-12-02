@@ -139,6 +139,10 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
 
                 @if (actionsMenuOpen()) {
                   <div class="doc-overflow-menu" role="menu" (click)="$event.stopPropagation()">
+                    <button type="button" class="doc-menu-item" role="menuitem" (click)="triggerInPageFind(); actionsMenuOpen.set(false)">
+                      <atr-icon name="search" size="small" />
+                      <span>Buscar en este documento</span>
+                    </button>
                     <button type="button" class="doc-menu-item" role="menuitem" (click)="createSubpage(); actionsMenuOpen.set(false)">
                       <atr-icon name="plus" size="small" />
                       <span>Nueva subpágina</span>
@@ -265,6 +269,9 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
                 [revision]="page.revision"
                 [editing]="editing()"
                 [wideMode]="wideMode()"
+                [targetHeading]="targetHeading()"
+                [initialFindQuery]="initialFindQuery()"
+                [findTrigger]="findTrigger()"
                 (saved)="onContentSaved($event)"
                 (requestEdit)="editing.set(true)"
               />
@@ -619,6 +626,9 @@ export class PageViewComponent {
   protected readonly knowledgeOpen = signal(false);
   protected readonly moveTargetWsId = signal('');
   protected readonly moveTargetParentId = signal('');
+  protected readonly targetHeading = signal<string | null>(null);
+  protected readonly initialFindQuery = signal<string | null>(null);
+  protected readonly findTrigger = signal(0);
 
   protected readonly childPages = computed(() => {
     const page = this.resolved()?.page;
@@ -649,6 +659,15 @@ export class PageViewComponent {
       const pagePath = params.get('pagePath') ?? '';
       void this.load(orgSlug, wsSlug, pagePath);
     });
+
+    this.route.queryParamMap.pipe(takeUntilDestroyed()).subscribe((qp) => {
+      this.targetHeading.set(qp.get('h'));
+      this.initialFindQuery.set(qp.get('q'));
+    });
+  }
+
+  protected triggerInPageFind(): void {
+    this.findTrigger.update((n) => n + 1);
   }
 
   @HostListener('document:click')

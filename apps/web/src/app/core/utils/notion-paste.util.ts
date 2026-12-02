@@ -284,6 +284,20 @@ export function normalizePastedHtml(html: string): string {
 
   return DOMPurify.sanitize(body.innerHTML, {
     USE_PROFILES: { html: true },
+    FORBID_TAGS: [
+      'img',
+      'picture',
+      'source',
+      'video',
+      'audio',
+      'iframe',
+      'object',
+      'embed',
+      'script',
+      'style',
+      'svg',
+      'canvas',
+    ],
     ADD_ATTR: ['data-type', 'data-checked', 'data-color', 'style', 'class', 'target', 'rel'],
   });
 }
