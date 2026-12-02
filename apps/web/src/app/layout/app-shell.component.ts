@@ -119,33 +119,25 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
           </button>
         </div>
 
-        <div class="quick-nav">
-          <a routerLink="/explore" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
+        <div class="primary-nav" role="navigation" aria-label="Navegación global">
+          <a routerLink="/" routerLinkActive="is-active" [routerLinkActiveOptions]="{ exact: true }" class="nav-row-link" (click)="closeOnMobile()">
+            <atr-icon name="layers" size="small" />
+            <span>Inicio</span>
+          </a>
+          <a routerLink="/explore" routerLinkActive="is-active" class="nav-row-link" (click)="closeOnMobile()">
             <atr-icon name="search" size="small" />
             <span>Explorar</span>
           </a>
-          <a routerLink="/templates" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
-            <atr-icon name="file-text" size="small" />
-            <span>Plantillas</span>
-          </a>
-          <a routerLink="/daily" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
+          <a routerLink="/daily" routerLinkActive="is-active" class="nav-row-link" (click)="closeOnMobile()">
             <atr-icon name="book" size="small" />
             <span>Diario</span>
           </a>
-          <a routerLink="/reminders" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
+          <a routerLink="/reminders" routerLinkActive="is-active" class="nav-row-link" (click)="closeOnMobile()">
             <atr-icon name="info" size="small" />
             <span>Recordatorios</span>
             @if (reminders.overdueReminders().length > 0) {
               <span class="mini-badge">{{ reminders.overdueReminders().length }}</span>
             }
-          </a>
-          <a routerLink="/import" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
-            <atr-icon name="plus" size="small" />
-            <span>Importar</span>
-          </a>
-          <a routerLink="/health" routerLinkActive="is-active" class="quick-nav-link" (click)="closeOnMobile()">
-            <atr-icon name="check" size="small" />
-            <span>Salud</span>
           </a>
         </div>
 
@@ -253,6 +245,23 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
                 </button>
               </div>
             }
+              <div class="section-header tools-header">
+                <span class="section-label">Herramientas</span>
+              </div>
+              <div class="mini-list">
+                <a routerLink="/templates" routerLinkActive="is-active" class="mini-page-link" (click)="closeOnMobile()">
+                  <atr-icon name="file-text" size="small" />
+                  <span>Plantillas</span>
+                </a>
+                <a routerLink="/import" routerLinkActive="is-active" class="mini-page-link" (click)="closeOnMobile()">
+                  <atr-icon name="plus" size="small" />
+                  <span>Importar</span>
+                </a>
+                <a routerLink="/health" routerLinkActive="is-active" class="mini-page-link" (click)="closeOnMobile()">
+                  <atr-icon name="check" size="small" />
+                  <span>Salud del conocimiento</span>
+                </a>
+              </div>
           </nav>
         }
 
@@ -293,10 +302,19 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
             <span
               class="mode-dot"
               [class.is-remote]="sync.isOnline()"
-              [title]="sync.isOnline() ? 'Local-First (en línea)' : 'Sin conexión (bóveda local)'"
+              [class.has-pending]="sync.isOnline() && sync.pendingCount() > 0"
+              [title]="sync.isOnline() ? (sync.pendingCount() > 0 ? sync.pendingCount() + ' cambio(s) guardados localmente pendientes de sincronizar' : 'En línea · Bóveda local-first sincronizada') : 'Sin conexión · Los cambios se guardan localmente en este dispositivo'"
             >
               <span class="dot"></span>
-              <span class="mode-text">{{ sync.isOnline() ? 'Local-First' : 'Sin conexión' }}</span>
+              <span class="mode-text">
+                @if (!sync.isOnline()) {
+                  Sin conexión
+                } @else if (sync.pendingCount() > 0) {
+                  {{ sync.pendingCount() }} pendiente(s)
+                } @else {
+                  En línea
+                }
+              </span>
             </span>
 
             @if (updater.status() === 'ready') {
@@ -540,33 +558,47 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       }
     }
 
-    .quick-nav {
-      display: grid;
-      grid-template-columns: 1fr 1fr;
-      gap: 0.3rem;
-      padding: 0 0.75rem 0.5rem;
+    .primary-nav {
+      display: flex;
+      flex-direction: column;
+      gap: 0.1rem;
+      padding: 0 0.55rem 0.45rem;
+      border-bottom: 1px solid var(--trz-border);
+      margin-bottom: 0.25rem;
     }
 
-    .quick-nav-link {
+    .nav-row-link {
       display: flex;
       align-items: center;
-      justify-content: center;
-      gap: 0.35rem;
-      padding: 0.34rem 0.45rem;
-      border: 1px solid var(--trz-border);
+      gap: 0.5rem;
+      padding: 0.36rem 0.55rem;
       border-radius: var(--trz-radius-sm);
-      background: var(--trz-bg);
       color: var(--trz-text-muted);
       text-decoration: none;
-      font-size: 0.78rem;
+      font-size: 0.83rem;
       font-weight: 500;
+      transition: background 120ms ease, color 120ms ease;
 
-      &:hover,
+      .mini-badge {
+        margin-left: auto;
+      }
+
+      &:hover {
+        background: var(--trz-bg-hover);
+        color: var(--trz-text);
+      }
+
       &.is-active {
         background: var(--trz-accent-soft);
-        border-color: var(--trz-accent);
         color: var(--trz-accent);
+        font-weight: 600;
       }
+    }
+
+    .tools-header {
+      margin-top: 0.45rem;
+      padding-top: 0.5rem;
+      border-top: 1px solid var(--trz-border);
     }
 
     .mini-list {
@@ -595,6 +627,12 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       &:hover {
         background: var(--trz-bg-hover);
         color: var(--trz-text);
+      }
+
+      &.is-active {
+        background: var(--trz-accent-soft);
+        color: var(--trz-accent);
+        font-weight: 600;
       }
     }
 
@@ -637,6 +675,12 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       &:hover {
         background: var(--trz-bg-hover);
         color: var(--trz-text);
+      }
+
+      &.is-active {
+        background: var(--trz-accent-soft);
+        color: var(--trz-accent);
+        font-weight: 600;
       }
     }
 
@@ -803,6 +847,10 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
 
       &.is-remote .dot {
         background: var(--trz-success);
+      }
+
+      &.has-pending .dot {
+        background: var(--trz-warning);
       }
     }
 

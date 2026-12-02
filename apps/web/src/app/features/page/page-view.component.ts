@@ -253,10 +253,6 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
                     (keydown.enter)="commitTitle()"
                     aria-label="Título de la página"
                   />
-                  <div class="doc-meta-row">
-                    <code class="slug-value">{{ data.canonicalPath }}</code>
-                    <button type="button" class="slug-edit-btn" (click)="renameSlug()">Editar ruta</button>
-                  </div>
                 } @else {
                   <h1 class="doc-title-read" (dblclick)="editing.set(true)">{{ page.title }}</h1>
                 }
@@ -264,6 +260,7 @@ import { PageKnowledgePanelComponent } from './page-knowledge-panel.component';
 
               <trz-page-editor
                 [pageId]="page.id"
+                [pageTitle]="page.title"
                 [initialMarkdown]="page.content.markdown"
                 [revision]="page.revision"
                 [editing]="editing()"

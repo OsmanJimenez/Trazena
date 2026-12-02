@@ -46,15 +46,21 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
     <div class="dashboard">
       <header class="dash-header">
         <div>
-          <h1>Tu espacio de conocimiento</h1>
-          <p>Continúa trabajando sin fricción desde tu bóveda local.</p>
+          <h1>Inicio</h1>
+          <p>Retoma tu trabajo, captura ideas y mantén tu conocimiento organizado.</p>
         </div>
         <div class="header-actions">
-          <button atrButton type="button" size="small" appearance="outlined" (click)="customizing.set(!customizing())">
-            {{ customizing() ? 'Cerrar personalización' : 'Personalizar inicio' }}
+          <button atrButton type="button" size="small" appearance="filled" (click)="quickCreatePage()">
+            <atr-icon name="plus" size="small" />
+            <span>Nueva página</span>
           </button>
-          <button atrButton type="button" size="small" appearance="filled" (click)="createOrg()">
-            + Nueva organización
+          <button atrButton type="button" size="small" appearance="outlined" (click)="openTodayNote()">
+            <atr-icon name="book" size="small" />
+            <span>{{ hasTodayNote() ? 'Nota de hoy' : 'Crear nota de hoy' }}</span>
+          </button>
+          <button atrButton type="button" size="small" appearance="text" (click)="customizing.set(!customizing())">
+            <atr-icon name="sliders" size="small" />
+            <span>{{ customizing() ? 'Listo' : 'Personalizar' }}</span>
           </button>
         </div>
       </header>
@@ -96,212 +102,252 @@ const SECTION_LABELS: Record<HomeSectionId, string> = {
         </atr-card>
       }
 
-      @for (sec of visibleSections(); track sec.id) {
-        @switch (sec.id) {
-          @case ('daily') {
-            <section class="section">
-              <div class="section-head">
-                <h2>Nota diaria ({{ todayDate }})</h2>
-                <a routerLink="/daily" class="sec-link">Ver calendario →</a>
-              </div>
-              <div class="inline-bar">
-                <p class="bar-desc">
-                  {{ hasTodayNote() ? 'Tu nota diaria de hoy ya está creada y lista para continuar.' : 'Crea o abre la nota correspondiente al día de hoy.' }}
-                </p>
-                <button atrButton type="button" size="small" appearance="filled" (click)="openTodayNote()">
-                  {{ hasTodayNote() ? 'Abrir nota de hoy' : 'Crear nota de hoy' }}
-                </button>
-              </div>
-            </section>
-          }
-
-          @case ('reminders') {
-            @if (reminders.overdueReminders().length > 0 || reminders.upcomingReminders().length > 0) {
-              <section class="section">
-                <div class="section-head">
-                  <h2>Recordatorios ({{ reminders.overdueReminders().length }} vencidos · {{ reminders.upcomingReminders().length }} próximos)</h2>
-                  <a routerLink="/reminders" class="sec-link">Gestionar →</a>
-                </div>
-                <div class="recent-list">
-                  @for (rem of topReminders(); track rem.id) {
-                    <div class="recent-row">
-                      <a class="recent-left" [routerLink]="store.getCanonicalPath(rem.pageId)">
-                        <span class="rem-dot" [class.overdue]="isOverdue(rem.id)"></span>
-                        <span class="recent-title">{{ rem.title }}</span>
-                      </a>
-                      <div class="row-right">
-                        <code class="recent-path">{{ rem.dueDate }}{{ rem.dueTime ? ' ' + rem.dueTime : '' }}</code>
-                        <button atrButton type="button" size="small" appearance="text" (click)="reminders.completeReminder(rem.id)">
-                          Completar
-                        </button>
-                      </div>
+      <div class="dash-grid">
+        <div class="dash-main">
+          @for (sec of primarySections(); track sec.id) {
+            @switch (sec.id) {
+              @case ('recent') {
+                @if (recentPages().length > 0) {
+                  <section class="section">
+                    <div class="section-head">
+                      <h2>Documentos recientes</h2>
+                      <a routerLink="/explore" class="sec-link">Explorar todo →</a>
                     </div>
-                  }
-                </div>
-              </section>
-            }
-          }
-
-          @case ('recent') {
-            @if (recentPages().length > 0) {
-              <section class="section">
-                <div class="section-head">
-                  <h2>Documentos recientes</h2>
-                  <a routerLink="/explore" class="sec-link">Explorar todo →</a>
-                </div>
-                <div class="recent-list">
-                  @for (page of recentPages(); track page.id) {
-                    <a class="recent-row" [routerLink]="store.getCanonicalPath(page.id)">
-                      <div class="recent-left">
-                        <atr-icon [name]="page.icon || 'file-text'" size="small" />
-                        <span class="recent-title">{{ page.title }}</span>
-                      </div>
-                      <code class="recent-path">{{ store.getCanonicalPath(page.id) }}</code>
-                    </a>
-                  }
-                </div>
-              </section>
-            }
-          }
-
-          @case ('favorites') {
-            @if (favoritePages().length > 0) {
-              <section class="section">
-                <h2>Favoritos</h2>
-                <div class="recent-list">
-                  @for (page of favoritePages(); track page.id) {
-                    <a class="recent-row" [routerLink]="store.getCanonicalPath(page.id)">
-                      <div class="recent-left">
-                        <atr-icon [name]="page.icon || 'file-text'" size="small" />
-                        <span class="recent-title">{{ page.title }}</span>
-                      </div>
-                      <code class="recent-path">{{ store.getCanonicalPath(page.id) }}</code>
-                    </a>
-                  }
-                </div>
-              </section>
-            }
-          }
-
-          @case ('pinned_workspaces') {
-            @if (pinnedWorkspaces().length > 0) {
-              <section class="section">
-                <h2>Espacios fijados</h2>
-                <div class="cards-grid">
-                  @for (item of pinnedWorkspaces(); track item.ws.id) {
-                    <div class="pinned-card">
-                      <a class="card-link" [routerLink]="['/o', item.orgSlug, item.ws.slug]">
-                        <strong>{{ item.ws.name }}</strong>
-                        <span>{{ item.orgName }}</span>
-                      </a>
-                      <button type="button" class="unpin-btn" (click)="homePrefs.togglePinnedWorkspace(item.ws.id)">
-                        Desfijar
-                      </button>
-                    </div>
-                  }
-                </div>
-              </section>
-            }
-          }
-
-          @case ('organizations') {
-            <section class="section">
-              <h2>Organizaciones</h2>
-              @if (store.activeOrganizations().length > 0) {
-                <div class="cards-grid">
-                  @for (org of store.activeOrganizations(); track org.id) {
-                    <a class="card-link" [routerLink]="['/o', org.slug]">
-                      <atr-card appearance="outlined" class="org-card">
-                        <div class="card-inner">
-                          <div class="org-card-top">
-                            <span class="org-icon">
-                              <atr-icon [name]="org.icon || 'folder'" size="small" />
-                            </span>
-                            <h3>{{ org.name }}</h3>
+                    <div class="recent-list">
+                      @for (page of recentPages(); track page.id) {
+                        <a class="recent-row" [routerLink]="store.getCanonicalPath(page.id)">
+                          <div class="recent-left">
+                            <atr-icon [name]="page.icon || 'file-text'" size="small" />
+                            <span class="recent-title">{{ page.title }}</span>
                           </div>
-                          <p class="org-desc">{{ org.description || 'Sin descripción' }}</p>
-                          <span class="org-meta">
-                            {{ store.getWorkspacesForOrg(org.id).length }} espacio(s) · /o/{{ org.slug }}
-                          </span>
-                        </div>
-                      </atr-card>
-                    </a>
-                  }
-                </div>
-              } @else {
-                <atr-empty-state
-                  title="Aún no tienes organizaciones"
-                  description="Crea tu primera organización para empezar a estructurar espacios y páginas."
-                />
-              }
-            </section>
-          }
-
-          @case ('saved_views') {
-            @if (meta.savedViews().length > 0) {
-              <section class="section">
-                <div class="section-head">
-                  <h2>Vistas guardadas</h2>
-                  <a routerLink="/explore" class="sec-link">Abrir Explorador →</a>
-                </div>
-                <div class="chips-row">
-                  @for (view of meta.savedViews(); track view.id) {
-                    <a class="view-chip" routerLink="/explore">{{ view.name }}</a>
-                  }
-                </div>
-              </section>
-            }
-          }
-
-          @case ('needs_review') {
-            @if (unreviewedPages().length > 0) {
-              <section class="section">
-                <div class="section-head">
-                  <h2>Pendientes de revisión ({{ unreviewedPages().length }})</h2>
-                  <a routerLink="/health" class="sec-link">Salud del conocimiento →</a>
-                </div>
-                <div class="recent-list">
-                  @for (page of unreviewedPages().slice(0, 5); track page.id) {
-                    <div class="recent-row">
-                      <a class="recent-left" [routerLink]="store.getCanonicalPath(page.id)">
-                        <atr-icon name="file-text" size="small" />
-                        <span class="recent-title">{{ page.title }}</span>
-                      </a>
-                      <button atrButton type="button" size="small" appearance="text" (click)="markReviewed(page.id)">
-                        Marcar revisado
-                      </button>
+                          <span class="recent-context">{{ pageContextLabel(page) }}</span>
+                        </a>
+                      }
                     </div>
+                  </section>
+                }
+              }
+
+              @case ('favorites') {
+                @if (favoritePages().length > 0) {
+                  <section class="section">
+                    <h2>Favoritos</h2>
+                    <div class="recent-list">
+                      @for (page of favoritePages(); track page.id) {
+                        <a class="recent-row" [routerLink]="store.getCanonicalPath(page.id)">
+                          <div class="recent-left">
+                            <atr-icon [name]="page.icon || 'file-text'" size="small" />
+                            <span class="recent-title">{{ page.title }}</span>
+                          </div>
+                          <span class="recent-context">{{ pageContextLabel(page) }}</span>
+                        </a>
+                      }
+                    </div>
+                  </section>
+                }
+              }
+
+              @case ('pinned_workspaces') {
+                @if (pinnedWorkspaces().length > 0) {
+                  <section class="section">
+                    <h2>Espacios fijados</h2>
+                    <div class="cards-grid">
+                      @for (item of pinnedWorkspaces(); track item.ws.id) {
+                        <div class="pinned-card">
+                          <a class="card-link" [routerLink]="['/o', item.orgSlug, item.ws.slug]">
+                            <strong>{{ item.ws.name }}</strong>
+                            <span>{{ item.orgName }}</span>
+                          </a>
+                          <button type="button" class="unpin-btn" (click)="homePrefs.togglePinnedWorkspace(item.ws.id)">
+                            Desfijar
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </section>
+                }
+              }
+
+              @case ('organizations') {
+                <section class="section">
+                  <div class="section-head">
+                    <h2>Organizaciones</h2>
+                    <button atrButton type="button" size="small" appearance="text" (click)="createOrg()">
+                      + Nueva organización
+                    </button>
+                  </div>
+                  @if (store.activeOrganizations().length > 0) {
+                    <div class="cards-grid">
+                      @for (org of store.activeOrganizations(); track org.id) {
+                        <a class="card-link" [routerLink]="['/o', org.slug]">
+                          <atr-card appearance="outlined" class="org-card">
+                            <div class="card-inner">
+                              <div class="org-card-top">
+                                <span class="org-icon">
+                                  <atr-icon [name]="org.icon || 'folder'" size="small" />
+                                </span>
+                                <h3>{{ org.name }}</h3>
+                              </div>
+                              <p class="org-desc">{{ org.description || 'Sin descripción' }}</p>
+                              <span class="org-meta">
+                                {{ store.getWorkspacesForOrg(org.id).length }} espacio(s) · {{ pageCountForOrg(org.id) }} página(s)
+                              </span>
+                            </div>
+                          </atr-card>
+                        </a>
+                      }
+                    </div>
+                  } @else {
+                    <atr-empty-state
+                      title="Aún no tienes organizaciones"
+                      description="Crea tu primera organización para empezar a estructurar espacios y páginas."
+                    />
                   }
-                </div>
-              </section>
+                </section>
+              }
+
+              @case ('saved_views') {
+                @if (meta.savedViews().length > 0) {
+                  <section class="section">
+                    <div class="section-head">
+                      <h2>Vistas guardadas</h2>
+                      <a routerLink="/explore" class="sec-link">Abrir Explorador →</a>
+                    </div>
+                    <div class="chips-row">
+                      @for (view of meta.savedViews(); track view.id) {
+                        <a class="view-chip" routerLink="/explore">{{ view.name }}</a>
+                      }
+                    </div>
+                  </section>
+                }
+              }
             }
           }
+        </div>
 
-          @case ('sync_status') {
-            <section class="section">
-              <div class="inline-bar">
-                <p class="bar-desc">
-                  Estado local: <strong>{{ sync.pendingCount() }}</strong> cambio(s) pendientes en Outbox ·
-                  {{ sync.isOnline() ? 'Con conexión (sincronización manual)' : 'Modo sin conexión' }}.
-                </p>
-                <a atrButton size="small" appearance="outlined" routerLink="/settings/sync">
-                  Centro de sincronización
-                </a>
-              </div>
-            </section>
+        <aside class="dash-rail" aria-label="Atención y estado local">
+          @for (sec of secondarySections(); track sec.id) {
+            @switch (sec.id) {
+              @case ('daily') {
+                <section class="rail-card">
+                  <div class="section-head">
+                    <h2>Nota diaria · {{ todayDate }}</h2>
+                    <a routerLink="/daily" class="sec-link">Calendario →</a>
+                  </div>
+                  <p class="bar-desc">
+                    {{ hasTodayNote() ? 'Tu nota de hoy está lista para continuar.' : 'Registra ideas, decisiones o tareas de hoy.' }}
+                  </p>
+                  <button atrButton type="button" size="small" appearance="outlined" (click)="openTodayNote()">
+                    {{ hasTodayNote() ? 'Abrir nota de hoy' : 'Crear nota de hoy' }}
+                  </button>
+                </section>
+              }
+
+              @case ('reminders') {
+                @if (reminders.overdueReminders().length > 0 || reminders.upcomingReminders().length > 0) {
+                  <section class="rail-card" [class.is-urgent]="reminders.overdueReminders().length > 0">
+                    <div class="section-head">
+                      <h2>Recordatorios ({{ reminders.overdueReminders().length }} vencidos)</h2>
+                      <a routerLink="/reminders" class="sec-link">Ver todos →</a>
+                    </div>
+                    <div class="rail-list">
+                      @for (rem of topReminders(); track rem.id) {
+                        <div class="rail-row">
+                          <a class="recent-left" [routerLink]="store.getCanonicalPath(rem.pageId)">
+                            <span class="rem-dot" [class.overdue]="isOverdue(rem.id)"></span>
+                            <span class="recent-title">{{ rem.title }}</span>
+                          </a>
+                          <button atrButton type="button" size="small" appearance="text" (click)="reminders.completeReminder(rem.id)">
+                            Listo
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </section>
+                }
+              }
+
+              @case ('needs_review') {
+                @if (unreviewedPages().length > 0) {
+                  <section class="rail-card">
+                    <div class="section-head">
+                      <h2>Pendientes de revisión ({{ unreviewedPages().length }})</h2>
+                      <a routerLink="/health" class="sec-link">Salud →</a>
+                    </div>
+                    <div class="rail-list">
+                      @for (page of unreviewedPages().slice(0, 4); track page.id) {
+                        <div class="rail-row">
+                          <a class="recent-left" [routerLink]="store.getCanonicalPath(page.id)">
+                            <atr-icon name="file-text" size="small" />
+                            <span class="recent-title">{{ page.title }}</span>
+                          </a>
+                          <button atrButton type="button" size="small" appearance="text" (click)="markReviewed(page.id)">
+                            Revisado
+                          </button>
+                        </div>
+                      }
+                    </div>
+                  </section>
+                }
+              }
+
+              @case ('sync_status') {
+                <section class="rail-card">
+                  <div class="section-head">
+                    <h2>Estado de tu bóveda</h2>
+                    <a routerLink="/settings/sync" class="sec-link">Sincronización →</a>
+                  </div>
+                  <p class="bar-desc">
+                    @if (!sync.isOnline()) {
+                      Sin conexión. Tus cambios se guardan localmente en este dispositivo.
+                    } @else if (sync.pendingCount() > 0) {
+                      Tienes <strong>{{ sync.pendingCount() }}</strong> cambio(s) guardados localmente pendientes de sincronizar.
+                    } @else {
+                      Todo guardado localmente y al día con tu última sincronización.
+                    }
+                  </p>
+                </section>
+              }
+            }
           }
-        }
-      }
+        </aside>
+      </div>
     </div>
   `,
   styles: `
-    .dashboard { max-width: min(100%, 1160px); margin: 0 auto; display: flex; flex-direction: column; gap: 1.5rem; }
+    .dashboard { width: 100%; max-width: 1320px; margin: 0 auto; display: flex; flex-direction: column; gap: 1.35rem; }
     .dash-header {
-      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 1rem;
-      h1 { margin: 0; font-size: clamp(1.45rem, 2.5vw, 1.85rem); font-weight: 750; letter-spacing: -0.03em; }
-      p { margin: 0.3rem 0 0; color: var(--trz-text-muted); font-size: 0.9rem; }
+      display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 0.85rem;
+      h1 { margin: 0; font-size: clamp(1.4rem, 2.2vw, 1.75rem); font-weight: 740; letter-spacing: -0.03em; }
+      p { margin: 0.2rem 0 0; color: var(--trz-text-muted); font-size: 0.88rem; }
     }
-    .header-actions { display: flex; flex-wrap: wrap; gap: 0.45rem; }
+    .header-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 0.4rem; }
+    .dash-grid {
+      display: grid;
+      grid-template-columns: minmax(0, 1.55fr) minmax(290px, 0.9fr);
+      gap: 1.5rem;
+      align-items: start;
+    }
+    .dash-main, .dash-rail { display: flex; flex-direction: column; gap: 1.35rem; min-width: 0; }
+    .rail-card {
+      padding: 0.95rem 1.05rem;
+      border: 1px solid var(--trz-border);
+      border-radius: var(--trz-radius-md);
+      background: var(--trz-bg-elevated);
+      display: flex; flex-direction: column; gap: 0.65rem;
+      h2 { font-size: 0.72rem; font-weight: 600; text-transform: uppercase; letter-spacing: 0.05em; color: var(--trz-text-subtle); margin: 0; }
+      &.is-urgent { border-color: color-mix(in srgb, var(--trz-danger) 45%, var(--trz-border)); }
+    }
+    .rail-list { display: flex; flex-direction: column; gap: 0.25rem; }
+    .rail-row {
+      display: flex; align-items: center; justify-content: space-between; gap: 0.5rem;
+      padding: 0.3rem 0.2rem; border-radius: var(--trz-radius-sm);
+      &:hover { background: var(--trz-bg-subtle); }
+    }
+    .recent-context { font-size: 0.75rem; color: var(--trz-text-subtle); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; max-width: 240px; }
+    @media (max-width: 1023px) {
+      .dash-grid { grid-template-columns: 1fr; }
+    }
     .customize-inner { padding: 1rem 1.2rem; display: flex; flex-direction: column; gap: 0.75rem; }
     .customize-head { display: flex; justify-content: space-between; align-items: center; font-size: 0.88rem; }
     .customize-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(230px, 1fr)); gap: 0.45rem; }
@@ -379,6 +425,21 @@ export class HomeDashboardComponent implements OnInit {
 
   protected readonly visibleSections = computed(() =>
     this.homePrefs.prefs().sections.filter((s) => s.visible),
+  );
+
+  private readonly railIds = new Set<HomeSectionId>([
+    'daily',
+    'reminders',
+    'needs_review',
+    'sync_status',
+  ]);
+
+  protected readonly primarySections = computed(() =>
+    this.visibleSections().filter((s) => !this.railIds.has(s.id)),
+  );
+
+  protected readonly secondarySections = computed(() =>
+    this.visibleSections().filter((s) => this.railIds.has(s.id)),
   );
 
   protected readonly hasTodayNote = computed(() =>
@@ -462,6 +523,44 @@ export class HomeDashboardComponent implements OnInit {
     if (!page) return;
     await this.health.markPageReviewed(page);
     this.snackbar.open({ message: `"${page.title}" marcada como revisada.`, tone: 'success' });
+  }
+
+  protected pageContextLabel(page: { organizationId: string; workspaceId: string }): string {
+    const org = this.store.organizations().find((o) => o.id === page.organizationId);
+    const ws = this.store.workspaces().find((w) => w.id === page.workspaceId);
+    if (org && ws) return `${org.name} › ${ws.name}`;
+    return ws?.name ?? org?.name ?? '';
+  }
+
+  protected pageCountForOrg(orgId: string): number {
+    return this.store.pages().filter((p) => p.organizationId === orgId && p.status === 'active').length;
+  }
+
+  protected async quickCreatePage(): Promise<void> {
+    const org = this.store.activeOrganizations()[0];
+    if (!org) {
+      await this.createOrg();
+      return;
+    }
+    let ws = this.store.getWorkspacesForOrg(org.id)[0];
+    if (!ws) {
+      ws = await this.store.createWorkspace({ organizationId: org.id, name: 'General' });
+    }
+    const title = await this.dialogs.prompt({
+      title: 'Nueva página',
+      label: `Título (se creará en ${org.name} › ${ws.name})`,
+      placeholder: 'Ej. Notas de arquitectura, Lista de tareas…',
+      confirmText: 'Crear',
+    });
+    if (!title) return;
+    const page = await this.store.createPage({
+      organizationId: org.id,
+      workspaceId: ws.id,
+      parentId: null,
+      title,
+    });
+    this.snackbar.open({ message: `Página "${page.title}" creada.`, tone: 'success' });
+    await this.router.navigateByUrl(this.store.getCanonicalPath(page.id));
   }
 
   protected async createOrg(): Promise<void> {

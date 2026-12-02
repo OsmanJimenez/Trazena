@@ -272,10 +272,9 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 
       @if (keyboardInset() === 0) {
         <footer class="editor-meta">
-          <span>{{ wordCount() }} palabras</span>
-          <span>Rev. v{{ revision() }}</span>
+          <span>{{ wordCount() }} palabras · Rev. v{{ revision() }}</span>
           @if (editing()) {
-            <span class="hide-mobile">Comandos: / · Mermaid · KaTeX ($...$) · Callouts ([!NOTE])</span>
+            <span class="hide-mobile">Escribe / para insertar bloques</span>
           } @else {
             <span class="hide-mobile">Doble clic o pulsa E para editar</span>
           }
@@ -406,6 +405,7 @@ const SLASH_COMMANDS: readonly SlashCommandItem[] = [
 })
 export class PageEditorComponent implements AfterViewInit {
   readonly pageId = input.required<string>();
+  readonly pageTitle = input<string>('');
   readonly initialMarkdown = input.required<string>();
   readonly revision = input.required<number>();
   readonly editing = input<boolean>(false);
@@ -719,7 +719,19 @@ export class PageEditorComponent implements AfterViewInit {
 
   private refreshPreview(md?: string): void {
     const content = md ?? this.currentMarkdownSnapshot();
-    this.previewHtml.set(renderSafeMarkdown(content));
+    let html = renderSafeMarkdown(content);
+    const titleNorm = this.pageTitle().trim().toLowerCase();
+    if (titleNorm) {
+      // Non-destructively suppress a leading <h1> in Read Mode when it duplicates the page title
+      const leadingH1 = html.match(/^\s*<h1[^>]*>([\s\S]*?)<\/h1>\s*/i);
+      if (leadingH1) {
+        const headingText = leadingH1[1].replace(/<[^>]+>/g, '').trim().toLowerCase();
+        if (headingText === titleNorm) {
+          html = html.slice(leadingH1[0].length);
+        }
+      }
+    }
+    this.previewHtml.set(html);
     const dark = this.theme.effectiveTheme() === 'dark';
     queueMicrotask(() => {
       const host = this.previewHost()?.nativeElement;
