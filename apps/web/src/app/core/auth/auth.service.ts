@@ -23,8 +23,21 @@ interface IdentraTokenResponse {
   };
 }
 
+interface IdentraProblemResponse {
+  detail?: string;
+  title?: string;
+  code?: string;
+}
+
+interface TabAccessSnapshot {
+  accessToken: string;
+  expiresAtMs: number;
+  uid: string;
+}
+
 const LOCAL_SESSION_KEY = 'trazena_local_session';
 const DEVICE_KEY_META = 'trazena_device_key';
+const SESSION_ACCESS_KEY = 'trazena_web_access';
 const CLIENT_HEADER = 'X-Identra-Client';
 
 @Injectable({ providedIn: 'root' })
@@ -63,15 +76,66 @@ export class AuthService {
       );
       if (stored?.value) {
         this._user.set(stored.value);
-        // Si es sesión remota y hay red, intentar renovación silenciosa vía cookie HttpOnly de Identra
-        if (stored.value.mode === 'remote' && navigator.onLine) {
-          await this.refreshAccessToken().catch(() => null);
+        if (stored.value.mode === 'remote') {
+          // 1. Restaurar accessToken efímero de la pestaña (fallback cross-site para github.io)
+          const tab = this.readTabAccessToken(stored.value.uid);
+          if (tab) {
+            this.accessToken = tab.accessToken;
+            this.accessTokenExpiresAtMs = tab.expiresAtMs;
+          }
+          // 2. Intentar renovación silenciosa vía cookie HttpOnly de Identra (funciona same-site)
+          if (navigator.onLine) {
+            await this.refreshAccessToken().catch(() => null);
+          }
         }
       }
       this._ready.set(true);
     })();
 
     return this.initPromise;
+  }
+
+  private readTabAccessToken(expectedUid: string): TabAccessSnapshot | null {
+    try {
+      const raw = sessionStorage.getItem(SESSION_ACCESS_KEY);
+      if (!raw) return null;
+      const parsed = JSON.parse(raw) as Partial<TabAccessSnapshot>;
+      if (
+        typeof parsed.accessToken !== 'string' ||
+        typeof parsed.expiresAtMs !== 'number' ||
+        parsed.uid !== expectedUid
+      ) {
+        return null;
+      }
+      if (parsed.expiresAtMs <= Date.now() + 10_000) {
+        sessionStorage.removeItem(SESSION_ACCESS_KEY);
+        return null;
+      }
+      return {
+        accessToken: parsed.accessToken,
+        expiresAtMs: parsed.expiresAtMs,
+        uid: parsed.uid,
+      };
+    } catch {
+      return null;
+    }
+  }
+
+  private saveTabAccessToken(uid: string, accessToken: string, expiresAtMs: number): void {
+    try {
+      const snap: TabAccessSnapshot = { uid, accessToken, expiresAtMs };
+      sessionStorage.setItem(SESSION_ACCESS_KEY, JSON.stringify(snap));
+    } catch {
+      // Ignorar restricciones de sessionStorage
+    }
+  }
+
+  private clearTabAccessToken(): void {
+    try {
+      sessionStorage.removeItem(SESSION_ACCESS_KEY);
+    } catch {
+      // Ignorar restricciones de sessionStorage
+    }
   }
 
   private async getOrCreateDeviceKey(): Promise<string> {
@@ -99,9 +163,10 @@ export class AuthService {
     const clientId = environment.identraClientId || 'trazena-web';
 
     if (identraUrl && navigator.onLine) {
+      let res: Response;
       try {
         const deviceKey = await this.getOrCreateDeviceKey();
-        const res = await fetch(`${identraUrl}/api/v1/auth/login`, {
+        res = await fetch(`${identraUrl}/api/v1/auth/login`, {
           method: 'POST',
           credentials: 'include',
           headers: {
@@ -116,31 +181,45 @@ export class AuthService {
             device: { key: deviceKey, name: 'Trazena Web', platform: 'web' },
           }),
         });
-
-        if (res.ok) {
-          const data = (await res.json()) as IdentraTokenResponse;
-          this.accessToken = data.accessToken;
-          this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
-
-          const session: SessionUser = {
-            uid: data.identity.id,
-            email: data.identity.email ?? trimmed,
-            displayName: data.identity.displayName || data.identity.username,
-            mode: 'remote',
-            expiresAt: data.expiresAt,
-          };
-          await this.idb.put('meta', { key: LOCAL_SESSION_KEY, value: session });
-          this._user.set(session);
-          return;
-        }
-        // Credenciales no autorizadas en Identra (401/403) caen de forma segura al Local Vault IndexedDB.
       } catch {
-        // Sin red: permite acceso offline al Local Vault sin borrar datos locales.
+        // Sin conectividad real a Identra: degradar a bóveda local sin borrar datos
+        return this.enterLocalVaultSession(trimmed);
       }
+
+      if (res.ok) {
+        const data = (await res.json()) as IdentraTokenResponse;
+        this.accessToken = data.accessToken;
+        this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+
+        const session: SessionUser = {
+          uid: data.identity.id,
+          email: data.identity.email ?? trimmed,
+          displayName: data.identity.displayName || data.identity.username,
+          mode: 'remote',
+          expiresAt: data.expiresAt,
+        };
+        this.saveTabAccessToken(session.uid, data.accessToken, this.accessTokenExpiresAtMs);
+        await this.idb.put('meta', { key: LOCAL_SESSION_KEY, value: session });
+        this._user.set(session);
+        return;
+      }
+
+      const problem = (await res.json().catch(() => ({}))) as IdentraProblemResponse;
+      const msg =
+        problem.detail ||
+        problem.title ||
+        `No se pudo autenticar en Identra (HTTP ${res.status}). Verifica tus credenciales o acceso a Trazena.`;
+      this._error.set(msg);
+      throw new Error(msg);
     }
 
+    await this.enterLocalVaultSession(trimmed);
+  }
+
+  private async enterLocalVaultSession(trimmed: string): Promise<void> {
     this.accessToken = null;
     this.accessTokenExpiresAtMs = 0;
+    this.clearTabAccessToken();
     const session: SessionUser = {
       uid: `local:${trimmed}`,
       email: trimmed,
@@ -170,16 +249,25 @@ export class AuthService {
           body: JSON.stringify({ clientId }),
         });
         if (!res.ok) {
+          // Conservar accessToken vigente de la pestaña si las cookies cross-site están bloqueadas (ej. github.io)
+          if (this.accessToken && this.accessTokenExpiresAtMs > Date.now() + 10_000) {
+            return this.accessToken;
+          }
           this.accessToken = null;
           this.accessTokenExpiresAtMs = 0;
+          this.clearTabAccessToken();
           return null;
         }
         const data = (await res.json()) as IdentraTokenResponse;
         this.accessToken = data.accessToken;
         this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+        const uid = data.identity?.id ?? this._user()?.uid;
+        if (uid) {
+          this.saveTabAccessToken(uid, data.accessToken, this.accessTokenExpiresAtMs);
+        }
         return data.accessToken;
       } catch {
-        // Modo offline-first: conservar datos locales y sesión en IndexedDB.
+        // Modo offline-first: conservar datos locales y token vigente si existe.
         return this.accessToken;
       }
     })();
@@ -214,6 +302,7 @@ export class AuthService {
 
     this.accessToken = null;
     this.accessTokenExpiresAtMs = 0;
+    this.clearTabAccessToken();
     await this.idb.delete('meta', LOCAL_SESSION_KEY);
     this._user.set(null);
     await this.router.navigate(['/login']);

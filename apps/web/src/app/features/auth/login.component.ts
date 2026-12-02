@@ -34,14 +34,14 @@ import { AuthService } from '../../core/auth/auth.service';
 
           <form class="auth-form" (ngSubmit)="submit()">
             <label class="field">
-              <span>Correo electrónico</span>
+              <span>Usuario o correo electrónico</span>
               <input
-                type="email"
+                type="text"
                 name="email"
-                autocomplete="email"
+                autocomplete="username"
                 required
                 [(ngModel)]="email"
-                placeholder="nombre@dominio.com"
+                placeholder="usuario o nombre@dominio.com"
               />
             </label>
 

@@ -197,6 +197,15 @@ export class TrazenaSyncService {
       return null;
     }
 
+    const token = await this.auth.getIdToken();
+    if (!token) {
+      this._state.set('error');
+      this._lastError.set(
+        'Tu sesión en Identra expiró o no se pudo renovar automáticamente en este origen. Cierra sesión y vuelve a iniciar sesión para sincronizar.',
+      );
+      return null;
+    }
+
     this._state.set('syncing');
     this._lastError.set(null);
     this._phaseLabel.set('Comprobando compatibilidad…');
