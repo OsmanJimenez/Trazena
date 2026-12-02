@@ -13,7 +13,10 @@ export interface SessionUser {
 
 interface IdentraTokenResponse {
   accessToken: string;
+  expiresIn?: number;
   expiresAt: string;
+  refreshToken?: string;
+  refreshTokenExpiresAt?: string;
   sessionId: string;
   identity: {
     id: string;
@@ -37,6 +40,7 @@ interface TabAccessSnapshot {
 
 const LOCAL_SESSION_KEY = 'trazena_local_session';
 const DEVICE_KEY_META = 'trazena_device_key';
+const REFRESH_TOKEN_META = 'trazena_identra_refresh_token';
 const SESSION_ACCESS_KEY = 'trazena_web_access';
 const CLIENT_HEADER = 'X-Identra-Client';
 
@@ -138,6 +142,28 @@ export class AuthService {
     }
   }
 
+  private async getStoredRefreshToken(): Promise<string | null> {
+    const existing = await this.idb.getByKey<{ key: string; value: string }>(
+      'meta',
+      REFRESH_TOKEN_META,
+    );
+    return existing?.value || null;
+  }
+
+  private async saveStoredRefreshToken(token: string): Promise<void> {
+    await this.idb.put('meta', { key: REFRESH_TOKEN_META, value: token });
+  }
+
+  private async clearStoredRefreshToken(): Promise<void> {
+    await this.idb.delete('meta', REFRESH_TOKEN_META);
+  }
+
+  private resolveExpiresAtMs(data: IdentraTokenResponse): number {
+    const parsed = data.expiresAt ? Date.parse(data.expiresAt) : NaN;
+    if (Number.isFinite(parsed) && parsed > Date.now()) return parsed;
+    return Date.now() + (data.expiresIn ?? 900) * 1000;
+  }
+
   private async getOrCreateDeviceKey(): Promise<string> {
     const existing = await this.idb.getByKey<{ key: string; value: string }>(
       'meta',
@@ -189,7 +215,12 @@ export class AuthService {
       if (res.ok) {
         const data = (await res.json()) as IdentraTokenResponse;
         this.accessToken = data.accessToken;
-        this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+        this.accessTokenExpiresAtMs = this.resolveExpiresAtMs(data);
+        if (data.refreshToken) {
+          await this.saveStoredRefreshToken(data.refreshToken);
+        } else {
+          await this.clearStoredRefreshToken();
+        }
 
         const session: SessionUser = {
           uid: data.identity.id,
@@ -239,6 +270,11 @@ export class AuthService {
 
     this.inflightRefresh = (async () => {
       try {
+        const storedRefresh = await this.getStoredRefreshToken();
+        const payload: { clientId: string; refreshToken?: string } = { clientId };
+        if (storedRefresh) {
+          payload.refreshToken = storedRefresh;
+        }
         const res = await fetch(`${identraUrl}/api/v1/auth/refresh`, {
           method: 'POST',
           credentials: 'include',
@@ -246,21 +282,28 @@ export class AuthService {
             'Content-Type': 'application/json',
             [CLIENT_HEADER]: clientId,
           },
-          body: JSON.stringify({ clientId }),
+          body: JSON.stringify(payload),
         });
         if (!res.ok) {
-          // Conservar accessToken vigente de la pestaña si las cookies cross-site están bloqueadas (ej. github.io)
+          // Conservar accessToken vigente de la pestaña si aún no ha expirado
           if (this.accessToken && this.accessTokenExpiresAtMs > Date.now() + 10_000) {
             return this.accessToken;
           }
           this.accessToken = null;
           this.accessTokenExpiresAtMs = 0;
           this.clearTabAccessToken();
+          if (res.status === 401 || res.status === 403) {
+            await this.clearStoredRefreshToken();
+          }
           return null;
         }
         const data = (await res.json()) as IdentraTokenResponse;
         this.accessToken = data.accessToken;
-        this.accessTokenExpiresAtMs = Date.parse(data.expiresAt);
+        this.accessTokenExpiresAtMs = this.resolveExpiresAtMs(data);
+        // Rotación atómica del refresh token devuelto por Identra
+        if (data.refreshToken) {
+          await this.saveStoredRefreshToken(data.refreshToken);
+        }
         const uid = data.identity?.id ?? this._user()?.uid;
         if (uid) {
           this.saveTabAccessToken(uid, data.accessToken, this.accessTokenExpiresAtMs);
@@ -288,7 +331,10 @@ export class AuthService {
   async logout(): Promise<void> {
     const identraUrl = environment.identraUrl?.trim().replace(/\/+$/, '');
     const clientId = environment.identraClientId || 'trazena-web';
+    const storedRefresh = await this.getStoredRefreshToken();
     if (identraUrl && this._user()?.mode === 'remote' && navigator.onLine) {
+      const payload: { clientId: string; refreshToken?: string } = { clientId };
+      if (storedRefresh) payload.refreshToken = storedRefresh;
       await fetch(`${identraUrl}/api/v1/auth/logout`, {
         method: 'POST',
         credentials: 'include',
@@ -296,13 +342,14 @@ export class AuthService {
           'Content-Type': 'application/json',
           [CLIENT_HEADER]: clientId,
         },
-        body: JSON.stringify({ clientId }),
+        body: JSON.stringify(payload),
       }).catch(() => undefined);
     }
 
     this.accessToken = null;
     this.accessTokenExpiresAtMs = 0;
     this.clearTabAccessToken();
+    await this.clearStoredRefreshToken();
     await this.idb.delete('meta', LOCAL_SESSION_KEY);
     this._user.set(null);
     await this.router.navigate(['/login']);
