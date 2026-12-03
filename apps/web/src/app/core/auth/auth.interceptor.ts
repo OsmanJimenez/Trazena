@@ -1,8 +1,8 @@
+import { HttpErrorResponse, type HttpInterceptorFn } from '@angular/common/http';
 import { inject } from '@angular/core';
-import type { HttpInterceptorFn } from '@angular/common/http';
-import { from, switchMap } from 'rxjs';
-import { AuthService } from './auth.service';
+import { catchError, from, switchMap, throwError } from 'rxjs';
 import { environment } from '../../../environments/environment';
+import { AuthService } from './auth.service';
 
 export const authInterceptor: HttpInterceptorFn = (req, next) => {
   if (!environment.apiUrl || !req.url.startsWith(environment.apiUrl)) {
@@ -12,11 +12,26 @@ export const authInterceptor: HttpInterceptorFn = (req, next) => {
   const auth = inject(AuthService);
   return from(auth.getIdToken()).pipe(
     switchMap((token) => {
-      if (!token) return next(req);
-      const cloned = req.clone({
-        setHeaders: { Authorization: `Bearer ${token}` },
-      });
-      return next(cloned);
+      const authReq = token
+        ? req.clone({ setHeaders: { Authorization: `Bearer ${token}` } })
+        : req;
+
+      return next(authReq).pipe(
+        catchError((err: unknown) => {
+          if (err instanceof HttpErrorResponse && err.status === 401 && token) {
+            return from(auth.forceRefreshIdToken()).pipe(
+              switchMap((freshToken) => {
+                if (!freshToken) return throwError(() => err);
+                const retried = req.clone({
+                  setHeaders: { Authorization: `Bearer ${freshToken}` },
+                });
+                return next(retried);
+              }),
+            );
+          }
+          return throwError(() => err);
+        }),
+      );
     }),
   );
 };

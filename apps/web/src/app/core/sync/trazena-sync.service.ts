@@ -407,7 +407,7 @@ export class TrazenaSyncService {
         safetyLoops += 1;
         const pullRes = await firstValueFrom(
           this.http.get<SyncPullResponse>(`${this.apiUrl}/api/sync/pull`, {
-            params: { since: String(cursor), limit: '100' },
+            params: { since: String(cursor), limit: '100', deviceId: device.deviceId },
           }),
         );
 

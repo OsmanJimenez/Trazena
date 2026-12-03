@@ -23,6 +23,8 @@ import {
 
 const SEARCH_INDEX_META_KEY = 'trazena_search_index_v2';
 const SEARCH_INDEX_SCHEMA_VERSION = 2;
+const MAX_RAM_CONTENT_CACHE = 120;
+const MAX_PERSISTED_SNAPSHOT_BYTES = 10 * 1024 * 1024; // 10 MB safety cap for IndexedDB quota
 
 export type SearchIndexStatus = 'idle' | 'indexing' | 'ready';
 
@@ -161,6 +163,25 @@ export class SearchEngineService {
     await this.rebuildIndex();
   }
 
+  private setCachedMarkdown(pageId: string, markdown: string): void {
+    if (this.contentCache.has(pageId)) {
+      this.contentCache.delete(pageId);
+    } else if (this.contentCache.size >= MAX_RAM_CONTENT_CACHE) {
+      const oldestKey = this.contentCache.keys().next().value;
+      if (oldestKey !== undefined) this.contentCache.delete(oldestKey);
+    }
+    this.contentCache.set(pageId, markdown);
+  }
+
+  private async getMarkdownOnDemand(pageId: string): Promise<string> {
+    const cached = this.contentCache.get(pageId);
+    if (cached !== undefined) return cached;
+    const row = await this.idb.getPageContent(pageId);
+    const md = row?.markdown ?? '';
+    this.setCachedMarkdown(pageId, md);
+    return md;
+  }
+
   private async tryRestorePersistedIndex(): Promise<boolean> {
     const stored = await this.idb.getByKey<{ key: string; value: PersistedSearchSnapshot }>(
       'meta',
@@ -176,8 +197,7 @@ export class SearchEngineService {
     }
 
     const loaded = MiniSearch.loadJSON<IndexedDoc>(snap.serializedIndex, MINISEARCH_OPTIONS);
-    const contents = await this.idb.getAll<PageContent>('page_contents');
-    this.contentCache = new Map(contents.map((c) => [c.pageId, c.markdown]));
+    this.contentCache.clear();
     this.miniSearch = loaded;
     this.indexBuilt = true;
     this._indexedCount.set(loaded.documentCount);
@@ -187,14 +207,20 @@ export class SearchEngineService {
   async rebuildIndex(): Promise<void> {
     this._indexStatus.set('indexing');
     this.miniSearch = this.createIndex();
+    this.contentCache.clear();
     const contents = await this.idb.getAll<PageContent>('page_contents');
-    this.contentCache = new Map(contents.map((c) => [c.pageId, c.markdown]));
+    const tempMap = new Map(contents.map((c) => [c.pageId, c.markdown]));
 
     const docs: IndexedDoc[] = [];
     for (const page of this.store.pages()) {
       if (page.status === 'deleted') continue;
-      docs.push(this.buildDoc(page, this.contentCache.get(page.id) ?? ''));
+      const md = tempMap.get(page.id) ?? '';
+      docs.push(this.buildDoc(page, md));
+      if (this.contentCache.size < MAX_RAM_CONTENT_CACHE) {
+        this.contentCache.set(page.id, md);
+      }
     }
+    tempMap.clear();
     this.miniSearch.addAll(docs);
     this.indexBuilt = true;
     this._indexedCount.set(this.miniSearch.documentCount);
@@ -207,7 +233,7 @@ export class SearchEngineService {
    */
   upsertPage(page: Page, markdown: string): void {
     if (!this.miniSearch || !this.indexBuilt) return;
-    this.contentCache.set(page.id, markdown);
+    this.setCachedMarkdown(page.id, markdown);
     if (this.miniSearch.has(page.id)) {
       this.miniSearch.discard(page.id);
     }
@@ -238,12 +264,17 @@ export class SearchEngineService {
   private async persistSnapshotNow(): Promise<void> {
     if (!this.miniSearch || !this.indexBuilt) return;
     try {
+      const serializedIndex = JSON.stringify(this.miniSearch);
+      if (serializedIndex.length > MAX_PERSISTED_SNAPSHOT_BYTES) {
+        await this.idb.delete('meta', SEARCH_INDEX_META_KEY).catch(() => undefined);
+        return;
+      }
       const fp = this.computeCorpusFingerprint();
       const snap: PersistedSearchSnapshot = {
         schemaVersion: SEARCH_INDEX_SCHEMA_VERSION,
         pageCount: fp.pageCount,
         latestUpdatedAt: fp.latestUpdatedAt,
-        serializedIndex: JSON.stringify(this.miniSearch),
+        serializedIndex,
       };
       await this.idb.put('meta', { key: SEARCH_INDEX_META_KEY, value: snap });
     } catch {
@@ -343,7 +374,7 @@ export class SearchEngineService {
       let score = scoreMap.get(page.id) ?? 0;
       if (q.length >= 1 && score === 0) {
         if (!allowSubstringFallback) continue;
-        const mdFallback = this.contentCache.get(page.id) ?? '';
+        const mdFallback = await this.getMarkdownOnDemand(page.id);
         const inTitle = normalizeSearchTerm(page.title).includes(normQ);
         const inMd = normalizeSearchTerm(mdFallback).includes(normQ);
         if (!inTitle && !inMd) continue;
@@ -354,7 +385,7 @@ export class SearchEngineService {
       const ws = wsMap.get(page.workspaceId);
       if (!org || !ws) continue;
 
-      const md = this.contentCache.get(page.id) ?? '';
+      const md = await this.getMarkdownOnDemand(page.id);
       const tags = this.meta.getTagsForPage(page.id);
       const isFav = this.meta.isFavorite(page.id);
       const isPending = pendingIds.has(page.id);

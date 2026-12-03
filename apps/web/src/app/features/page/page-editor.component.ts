@@ -617,18 +617,20 @@ export class PageEditorComponent implements AfterViewInit {
     });
 
     // Direct jump to matched heading or search query from Ctrl+K Quick Search
-    effect(() => {
+    effect((onCleanup) => {
       const heading = this.targetHeading();
       const q = this.initialFindQuery();
       const _html = this.previewHtml();
       const _edit = this.editing();
 
       if (heading) {
-        setTimeout(() => this.scrollToHeadingText(heading), 80);
+        const timer = setTimeout(() => this.scrollToHeadingText(heading), 80);
+        onCleanup(() => clearTimeout(timer));
       } else if (q && !_edit) {
         this.findQuery.set(q);
         this.findBarOpen.set(true);
-        setTimeout(() => this.refreshReadHighlights(), 80);
+        const timer = setTimeout(() => this.refreshReadHighlights(), 80);
+        onCleanup(() => clearTimeout(timer));
       }
     });
 

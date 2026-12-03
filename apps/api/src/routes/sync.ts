@@ -882,6 +882,7 @@ syncRoutes.get('/sync/pull', async (c) => {
   const user = c.get('user');
   const since = Math.max(0, Number.parseInt(c.req.query('since') ?? '0', 10) || 0);
   const limit = Math.min(200, Math.max(1, Number.parseInt(c.req.query('limit') ?? '100', 10) || 100));
+  const excludeDeviceId = c.req.query('deviceId')?.trim() || null;
 
   const maxSeqRow = await c.env.DB.prepare(
     `SELECT COALESCE(MAX(sequence), 0) AS latest, COALESCE(MIN(sequence), 0) AS earliest FROM sync_events`,
@@ -978,9 +979,15 @@ syncRoutes.get('/sync/pull', async (c) => {
     createdAt: r.created_at,
   }));
 
-  const orgIds = [...new Set(events.filter((e) => e.entityType === 'organization').map((e) => e.entityId))];
-  const wsIds = [...new Set(events.filter((e) => e.entityType === 'workspace').map((e) => e.entityId))];
-  const pageIds = [...new Set(events.filter((e) => e.entityType === 'page').map((e) => e.entityId))];
+  // Skip echoing entities that originated from the same requesting device on incremental pulls,
+  // while still advancing `latestSequence` past all events in the batch.
+  const remoteEvents = excludeDeviceId
+    ? events.filter((e) => e.deviceId !== excludeDeviceId)
+    : events;
+
+  const orgIds = [...new Set(remoteEvents.filter((e) => e.entityType === 'organization').map((e) => e.entityId))];
+  const wsIds = [...new Set(remoteEvents.filter((e) => e.entityType === 'workspace').map((e) => e.entityId))];
+  const pageIds = [...new Set(remoteEvents.filter((e) => e.entityType === 'page').map((e) => e.entityId))];
 
   const organizations: OrgRow[] = [];
   for (const id of orgIds) {

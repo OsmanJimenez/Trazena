@@ -637,7 +637,30 @@ export class IndexedDbService {
   }
 
   async saveSyncSession(session: SyncSessionSummary): Promise<void> {
-    await this.put('sync_sessions', session);
+    const bounded: SyncSessionSummary = {
+      ...session,
+      uploaded: session.uploaded.slice(0, 100),
+      downloaded: session.downloaded.slice(0, 100),
+    };
+    await this.put('sync_sessions', bounded);
+
+    // Prune older sync sessions beyond the latest 30 per owner to prevent unbounded IndexedDB growth
+    const all = await this.getAll<SyncSessionSummary>('sync_sessions');
+    const owned = all
+      .filter((s) => s.ownerUid === session.ownerUid)
+      .sort((a, b) => b.startedAt.localeCompare(a.startedAt));
+    if (owned.length > 30) {
+      const db = await this.open();
+      await new Promise<void>((resolve, reject) => {
+        const tx = db.transaction('sync_sessions', 'readwrite');
+        const store = tx.objectStore('sync_sessions');
+        for (const excess of owned.slice(30)) {
+          store.delete(excess.id);
+        }
+        tx.oncomplete = () => resolve();
+        tx.onerror = () => reject(tx.error);
+      });
+    }
   }
 
   async getSyncSessions(ownerUid: string): Promise<SyncSessionSummary[]> {
