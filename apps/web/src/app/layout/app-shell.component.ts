@@ -29,7 +29,8 @@ import { TrazenaUpdateService } from '../core/update/trazena-update.service';
 import { TrazenaDialogsService } from '../core/ui/trazena-dialogs.service';
 import { WorkspaceTabsService } from '../core/workspace/workspace-tabs.service';
 import { CommandPaletteDialogComponent } from '../features/commands/command-palette-dialog.component';
-import { PageTreeComponent } from '../features/page/page-tree.component';
+import { type PageDropEvent, PageTreeComponent } from '../features/page/page-tree.component';
+import { SidebarTreeService } from '../features/page/sidebar-tree.service';
 import { QuickSearchDialogComponent } from '../features/search/quick-search-dialog.component';
 import { SplitPanePreviewComponent } from '../features/workspace/split-pane-preview.component';
 import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-bar.component';
@@ -192,47 +193,96 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
                 <a [routerLink]="['/o', org.slug]" class="section-link" (click)="closeOnMobile()">
                   Espacios
                 </a>
-                <button
-                  type="button"
-                  class="mini-action"
-                  title="Nuevo espacio"
-                  aria-label="Nuevo espacio"
-                  (click)="quickCreateWorkspace(org.id)"
-                >
-                  <atr-icon name="plus" size="small" />
-                </button>
+                <div class="section-actions">
+                  @if (activeWorkspaces().length > 0) {
+                    <button
+                      type="button"
+                      class="mini-action"
+                      [title]="hasAnyExpandedTree() ? 'Contraer todos los niveles' : 'Expandir todos los niveles'"
+                      [attr.aria-label]="hasAnyExpandedTree() ? 'Contraer todos los niveles' : 'Expandir todos los niveles'"
+                      (click)="toggleCollapseAllLevels()"
+                    >
+                      <atr-icon
+                        [name]="hasAnyExpandedTree() ? 'chevron-down' : 'chevron-right'"
+                        size="small"
+                      />
+                    </button>
+                  }
+                  <button
+                    type="button"
+                    class="mini-action"
+                    title="Nuevo espacio"
+                    aria-label="Nuevo espacio"
+                    (click)="quickCreateWorkspace(org.id)"
+                  >
+                    <atr-icon name="plus" size="small" />
+                  </button>
+                </div>
               </div>
 
               @for (ws of activeWorkspaces(); track ws.id) {
                 <div class="ws-block">
-                  <div class="ws-row">
+                  <div
+                    class="ws-row"
+                    [class.is-dragging]="treeState.draggingWorkspaceId() === ws.id"
+                    [class.drop-before]="isWorkspaceDropTarget(ws.id, 'before')"
+                    [class.drop-inside]="isWorkspaceDropTarget(ws.id, 'inside')"
+                    [class.drop-after]="isWorkspaceDropTarget(ws.id, 'after')"
+                    draggable="true"
+                    (dragstart)="onWorkspaceDragStart($event, ws.id, ws.name)"
+                    (dragover)="onWorkspaceDragOver($event, ws.id)"
+                    (dragleave)="onWorkspaceDragLeave($event, ws.id)"
+                    (drop)="onWorkspaceDrop($event, ws.id)"
+                    (dragend)="treeState.clearDrag()"
+                  >
+                    <button
+                      type="button"
+                      class="ws-toggle"
+                      [attr.aria-expanded]="treeState.isWorkspaceExpanded(ws.id)"
+                      [attr.aria-label]="treeState.isWorkspaceExpanded(ws.id) ? 'Contraer espacio' : 'Expandir espacio'"
+                      (click)="treeState.toggleWorkspace(ws.id); $event.stopPropagation()"
+                    >
+                      <atr-icon
+                        [name]="treeState.isWorkspaceExpanded(ws.id) ? 'chevron-down' : 'chevron-right'"
+                        size="small"
+                      />
+                    </button>
                     <a
                       class="ws-link"
                       [routerLink]="['/o', org.slug, ws.slug]"
                       routerLinkActive="is-active"
                       [routerLinkActiveOptions]="{ exact: true }"
+                      draggable="false"
                       (click)="closeOnMobile()"
                     >
                       <atr-icon [name]="ws.icon || 'book'" size="small" />
                       <span class="ws-name">{{ ws.name }}</span>
+                      @if (!treeState.isWorkspaceExpanded(ws.id) && store.getPageTree(ws.id).length > 0) {
+                        <span class="ws-count" title="Páginas en este espacio">
+                          {{ store.getPageTree(ws.id).length }}
+                        </span>
+                      }
                     </a>
                     <button
                       type="button"
                       class="mini-action"
                       title="Nueva página raíz"
                       aria-label="Nueva página raíz"
-                      (click)="quickCreatePage(org.id, ws.id, null)"
+                      (click)="quickCreatePage(org.id, ws.id, null); $event.stopPropagation()"
                     >
                       <atr-icon name="plus" size="small" />
                     </button>
                   </div>
 
-                  <trz-page-tree
-                    [nodes]="store.getPageTree(ws.id)"
-                    [basePath]="'/o/' + org.slug + '/' + ws.slug"
-                    (createChild)="quickCreatePage(org.id, ws.id, $event.id)"
-                    (pageSelected)="closeOnMobile()"
-                  />
+                  @if (treeState.isWorkspaceExpanded(ws.id)) {
+                    <trz-page-tree
+                      [nodes]="store.getPageTree(ws.id)"
+                      [basePath]="'/o/' + org.slug + '/' + ws.slug"
+                      (createChild)="quickCreatePage(org.id, ws.id, $event.id)"
+                      (pageSelected)="closeOnMobile()"
+                      (pageDropped)="onPageDropped($event)"
+                    />
+                  }
                 </div>
               } @empty {
                 <p class="empty-hint">Crea tu primer espacio para organizar páginas.</p>
@@ -650,6 +700,12 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
       padding: 0.4rem 0.35rem 0.25rem;
     }
 
+    .section-actions {
+      display: inline-flex;
+      align-items: center;
+      gap: 0.1rem;
+    }
+
     .section-link,
     .section-label {
       font-size: 0.7rem;
@@ -685,20 +741,89 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
     }
 
     .ws-block {
-      margin-bottom: 0.65rem;
+      margin-bottom: 0.55rem;
     }
 
     .ws-row {
+      position: relative;
       display: flex;
       align-items: center;
       justify-content: space-between;
-      gap: 0.2rem;
-      padding: 0.15rem 0.25rem;
+      gap: 0.15rem;
+      padding: 0.15rem 0.2rem;
       border-radius: var(--trz-radius-sm);
+      cursor: grab;
+      user-select: none;
+      transition: background 110ms ease, box-shadow 110ms ease, opacity 120ms ease;
+
+      &:active {
+        cursor: grabbing;
+      }
 
       &:hover {
         background: var(--trz-bg-hover);
       }
+
+      &.is-dragging {
+        opacity: 0.42;
+      }
+
+      &.drop-inside {
+        background: var(--trz-accent-soft);
+        box-shadow: inset 0 0 0 1.5px var(--trz-accent);
+      }
+
+      &.drop-before::before,
+      &.drop-after::after {
+        content: '';
+        position: absolute;
+        left: 6px;
+        right: 6px;
+        height: 2px;
+        background: var(--trz-accent);
+        border-radius: 2px;
+        pointer-events: none;
+        z-index: 4;
+      }
+
+      &.drop-before::before {
+        top: -1px;
+      }
+
+      &.drop-after::after {
+        bottom: -1px;
+      }
+    }
+
+    .ws-toggle {
+      appearance: none;
+      border: 0;
+      background: transparent;
+      color: var(--trz-text-muted);
+      width: 22px;
+      height: 22px;
+      border-radius: 4px;
+      display: grid;
+      place-items: center;
+      cursor: pointer;
+      flex-shrink: 0;
+
+      &:hover {
+        background: var(--trz-border);
+        color: var(--trz-text);
+      }
+    }
+
+    .ws-count {
+      font-size: 0.68rem;
+      font-weight: 600;
+      color: var(--trz-text-subtle);
+      background: var(--trz-bg-subtle);
+      border: 1px solid var(--trz-border);
+      border-radius: 999px;
+      padding: 0 0.36rem;
+      line-height: 1.45;
+      flex-shrink: 0;
     }
 
     .ws-link {
@@ -964,6 +1089,7 @@ export class AppShellComponent implements OnInit {
   protected readonly theme = inject(ThemeService);
   protected readonly sync = inject(TrazenaSyncService);
   protected readonly updater = inject(TrazenaUpdateService);
+  protected readonly treeState = inject(SidebarTreeService);
   private readonly router = inject(Router);
   private readonly snackbar = inject(AtralumeSnackbar);
   private readonly dialogs = inject(TrazenaDialogsService);
@@ -989,6 +1115,12 @@ export class AppShellComponent implements OnInit {
   protected readonly activeWorkspaces = computed(() => {
     const org = this.activeOrg();
     return org ? this.store.getWorkspacesForOrg(org.id) : [];
+  });
+
+  protected readonly hasAnyExpandedTree = computed(() => {
+    const workspaces = this.activeWorkspaces();
+    const collapsedWs = this.treeState.collapsedWorkspaces();
+    return workspaces.some((w) => !collapsedWs.has(w.id));
   });
 
   protected readonly favoritePages = computed(() => {
@@ -1229,10 +1361,159 @@ export class AppShellComponent implements OnInit {
       parentId,
       title,
     });
+    this.treeState.expandWorkspace(wsId);
+    if (parentId) this.treeState.expandPage(parentId);
     const path = this.store.getCanonicalPath(page.id);
     this.snackbar.open({ message: `Página "${page.title}" creada.`, tone: 'success' });
     this.closeOnMobile();
     await this.router.navigateByUrl(path);
+  }
+
+  protected toggleCollapseAllLevels(): void {
+    const workspaces = this.activeWorkspaces();
+    if (this.hasAnyExpandedTree()) {
+      const wsIds = workspaces.map((w) => w.id);
+      const wsIdSet = new Set(wsIds);
+      const parentIds = new Set<string>();
+      for (const p of this.store.pages()) {
+        if (p.status !== 'deleted' && p.parentId && wsIdSet.has(p.workspaceId)) {
+          parentIds.add(p.parentId);
+        }
+      }
+      this.treeState.collapseAll(wsIds, [...parentIds]);
+    } else {
+      this.treeState.expandAll();
+    }
+  }
+
+  protected isWorkspaceDropTarget(
+    workspaceId: string,
+    placement: 'before' | 'inside' | 'after',
+  ): boolean {
+    const t = this.treeState.dropTarget();
+    return t?.kind === 'workspace' && t.workspaceId === workspaceId && t.placement === placement;
+  }
+
+  protected onWorkspaceDragStart(event: DragEvent, workspaceId: string, wsName: string): void {
+    event.stopPropagation();
+    this.treeState.startWorkspaceDrag(workspaceId);
+    if (event.dataTransfer) {
+      event.dataTransfer.effectAllowed = 'move';
+      event.dataTransfer.setData('application/x-trazena-workspace', workspaceId);
+      event.dataTransfer.setData('text/plain', wsName);
+    }
+  }
+
+  protected onWorkspaceDragOver(event: DragEvent, workspaceId: string): void {
+    const draggedPageId = this.treeState.draggingPageId();
+    const draggedWsId = this.treeState.draggingWorkspaceId();
+
+    if (draggedPageId) {
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      this.treeState.setDropTarget({
+        kind: 'workspace',
+        workspaceId,
+        placement: 'inside',
+      });
+      return;
+    }
+
+    if (draggedWsId && draggedWsId !== workspaceId) {
+      const el = event.currentTarget as HTMLElement | null;
+      if (!el) return;
+      const rect = el.getBoundingClientRect();
+      const relY = rect.height > 0 ? (event.clientY - rect.top) / rect.height : 0.5;
+      const placement: 'before' | 'after' = relY < 0.5 ? 'before' : 'after';
+      event.preventDefault();
+      event.stopPropagation();
+      if (event.dataTransfer) event.dataTransfer.dropEffect = 'move';
+      this.treeState.setDropTarget({
+        kind: 'workspace',
+        workspaceId,
+        placement,
+      });
+    }
+  }
+
+  protected onWorkspaceDragLeave(event: DragEvent, workspaceId: string): void {
+    const el = event.currentTarget as HTMLElement | null;
+    const related = event.relatedTarget as Node | null;
+    if (el && related && el.contains(related)) return;
+    const current = this.treeState.dropTarget();
+    if (current?.kind === 'workspace' && current.workspaceId === workspaceId) {
+      this.treeState.setDropTarget(null);
+    }
+  }
+
+  protected async onWorkspaceDrop(event: DragEvent, targetWorkspaceId: string): Promise<void> {
+    event.preventDefault();
+    event.stopPropagation();
+
+    const draggedPageId =
+      this.treeState.draggingPageId() ??
+      event.dataTransfer?.getData('application/x-trazena-page');
+    const draggedWsId =
+      this.treeState.draggingWorkspaceId() ??
+      event.dataTransfer?.getData('application/x-trazena-workspace');
+    const target = this.treeState.dropTarget();
+    this.treeState.clearDrag();
+
+    if (draggedPageId) {
+      await this.handleMovePage(draggedPageId, {
+        workspaceId: targetWorkspaceId,
+        parentId: null,
+        placement: 'inside',
+      });
+      this.treeState.expandWorkspace(targetWorkspaceId);
+      return;
+    }
+
+    if (draggedWsId && draggedWsId !== targetWorkspaceId) {
+      const placement: 'before' | 'after' =
+        target?.kind === 'workspace' &&
+        target.workspaceId === targetWorkspaceId &&
+        target.placement === 'before'
+          ? 'before'
+          : 'after';
+      await this.store.reorderWorkspace(draggedWsId, targetWorkspaceId, placement);
+    }
+  }
+
+  protected async onPageDropped(ev: PageDropEvent): Promise<void> {
+    await this.handleMovePage(ev.draggedPageId, {
+      workspaceId: ev.targetWorkspaceId,
+      parentId: ev.targetParentId,
+      placement: ev.placement,
+      referencePageId: ev.targetPageId,
+    });
+  }
+
+  private async handleMovePage(
+    pageId: string,
+    target: {
+      workspaceId: string;
+      parentId: string | null;
+      placement: 'before' | 'after' | 'inside';
+      referencePageId?: string;
+    },
+  ): Promise<void> {
+    const oldPath = this.store.getCanonicalPath(pageId);
+    const currentUrl = this.router.url.split('?')[0].split('#')[0];
+    try {
+      const moved = await this.store.reorderPage(pageId, target);
+      if (!moved) return;
+      const nextPath = this.store.getCanonicalPath(moved.id);
+      if (oldPath && nextPath && oldPath !== nextPath && currentUrl === oldPath) {
+        await this.router.navigateByUrl(nextPath, { replaceUrl: true });
+      }
+    } catch (err) {
+      this.snackbar.open({
+        message: err instanceof Error ? err.message : 'No se pudo mover la página.',
+        tone: 'error',
+      });
+    }
   }
 
   protected async triggerOneClickSync(): Promise<void> {

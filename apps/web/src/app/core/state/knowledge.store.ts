@@ -923,6 +923,233 @@ export class KnowledgeStore {
     return updated;
   }
 
+  /**
+   * Synchronous cycle check used during drag-and-drop hover validation.
+   */
+  canDropPage(pageId: string, targetParentId: string | null): boolean {
+    const current = this._pages().find((p) => p.id === pageId);
+    if (!current) return false;
+    const orgPages = this._pages().filter((p) => p.organizationId === current.organizationId);
+    return !wouldCreateCycle(orgPages, pageId, targetParentId);
+  }
+
+  /**
+   * Computes a deterministic zero-padded lexicographic position for inserting an item
+   * at `insertIndex` among already-sorted siblings. Returns `null` if siblings need rebalancing.
+   */
+  private computeInsertPosition(
+    sortedSiblings: readonly { position: string }[],
+    insertIndex: number,
+  ): string | null {
+    const prev = insertIndex > 0 ? sortedSiblings[insertIndex - 1] : null;
+    const next = insertIndex < sortedSiblings.length ? sortedSiblings[insertIndex] : null;
+
+    if (!prev && !next) return generatePosition(0);
+
+    const prevNum = prev ? Number.parseInt(prev.position, 10) : null;
+    const nextNum = next ? Number.parseInt(next.position, 10) : null;
+
+    if (prev && !Number.isFinite(prevNum)) return null;
+    if (next && !Number.isFinite(nextNum)) return null;
+
+    if (prevNum === null && nextNum !== null) {
+      if (nextNum > 1) return String(Math.floor(nextNum / 2)).padStart(10, '0');
+      return null;
+    }
+    if (prevNum !== null && nextNum === null) {
+      return String(prevNum + 1000).padStart(10, '0');
+    }
+    if (prevNum !== null && nextNum !== null) {
+      if (nextNum - prevNum > 1) {
+        return String(Math.floor((prevNum + nextNum) / 2)).padStart(10, '0');
+      }
+      return null;
+    }
+    return null;
+  }
+
+  /**
+   * Drag-and-drop friendly page move/reorder supporting `before`, `after`, and `inside` nesting,
+   * cross-workspace moves, cycle protection, and automatic sibling rebalancing when needed.
+   */
+  async reorderPage(
+    pageId: string,
+    target: {
+      workspaceId: string;
+      parentId: string | null;
+      placement: 'before' | 'after' | 'inside';
+      referencePageId?: string;
+    },
+  ): Promise<Page | null> {
+    const current = this._pages().find((p) => p.id === pageId);
+    if (!current) return null;
+    if (target.referencePageId === pageId) return null;
+
+    const targetParentId =
+      target.placement === 'inside' ? (target.referencePageId ?? null) : target.parentId;
+
+    if (!this.canDropPage(pageId, targetParentId)) {
+      return null;
+    }
+
+    const siblings = this._pages()
+      .filter(
+        (p) =>
+          p.workspaceId === target.workspaceId &&
+          p.parentId === targetParentId &&
+          p.id !== pageId &&
+          p.status !== 'deleted',
+      )
+      .sort((a, b) =>
+        a.position === b.position
+          ? a.title.localeCompare(b.title)
+          : a.position.localeCompare(b.position),
+      );
+
+    let insertIndex = siblings.length;
+    if (target.placement !== 'inside' && target.referencePageId) {
+      const refIdx = siblings.findIndex((s) => s.id === target.referencePageId);
+      if (refIdx >= 0) {
+        insertIndex = target.placement === 'before' ? refIdx : refIdx + 1;
+      }
+    }
+
+    let nextPosition = this.computeInsertPosition(siblings, insertIndex);
+
+    if (nextPosition === null) {
+      // Rebalance sibling positions with clean step 1000 and compute target slot
+      const uid = this.ownerUid;
+      const device = await this.idb.getOrCreateDevice(uid);
+      const now = new Date().toISOString();
+      const rebalanced = new Map<string, Page>();
+
+      let slot = 0;
+      for (let i = 0; i <= siblings.length; i++) {
+        if (i === insertIndex) {
+          nextPosition = generatePosition(slot++);
+        }
+        if (i < siblings.length) {
+          const sib = siblings[i];
+          const pos = generatePosition(slot++);
+          if (sib.position !== pos) {
+            const updatedSib: Page = { ...sib, position: pos, updatedAt: now, updatedBy: uid };
+            await this.idb.commitAtomicWithOutbox('pages', updatedSib, {
+              operationId: crypto.randomUUID(),
+              deviceId: device.deviceId,
+              ownerUid: uid,
+              entityType: 'page',
+              entityId: updatedSib.id,
+              operation: 'move',
+              baseRevision: sib.revision,
+              payload: { ...updatedSib },
+              createdAt: now,
+              updatedAt: now,
+              status: 'pending',
+            });
+            rebalanced.set(updatedSib.id, updatedSib);
+          }
+        }
+      }
+      if (rebalanced.size > 0) {
+        this._pages.update((list) => list.map((p) => rebalanced.get(p.id) ?? p));
+      }
+    }
+
+    return this.movePage(pageId, {
+      targetWorkspaceId: target.workspaceId,
+      targetParentId,
+      position: nextPosition ?? generateNextPosition(siblings.map((s) => s.position)),
+    });
+  }
+
+  /**
+   * Reorders a workspace before or after another workspace within the same organization.
+   */
+  async reorderWorkspace(
+    workspaceId: string,
+    referenceWorkspaceId: string,
+    placement: 'before' | 'after',
+  ): Promise<void> {
+    if (workspaceId === referenceWorkspaceId) return;
+    const current = this._workspaces().find((w) => w.id === workspaceId);
+    const reference = this._workspaces().find((w) => w.id === referenceWorkspaceId);
+    if (!current || !reference || current.organizationId !== reference.organizationId) return;
+
+    const siblings = this._workspaces()
+      .filter(
+        (w) =>
+          w.organizationId === current.organizationId &&
+          w.id !== workspaceId &&
+          w.status === 'active',
+      )
+      .sort((a, b) => a.position.localeCompare(b.position));
+
+    const refIdx = siblings.findIndex((w) => w.id === referenceWorkspaceId);
+    if (refIdx < 0) return;
+    const insertIndex = placement === 'before' ? refIdx : refIdx + 1;
+
+    const uid = this.ownerUid;
+    const device = await this.idb.getOrCreateDevice(uid);
+    const now = new Date().toISOString();
+
+    let nextPosition = this.computeInsertPosition(siblings, insertIndex);
+    const updatedMap = new Map<string, Workspace>();
+
+    if (nextPosition === null) {
+      let slot = 0;
+      for (let i = 0; i <= siblings.length; i++) {
+        if (i === insertIndex) {
+          nextPosition = generatePosition(slot++);
+        }
+        if (i < siblings.length) {
+          const sib = siblings[i];
+          const pos = generatePosition(slot++);
+          if (sib.position !== pos) {
+            const updatedSib: Workspace = { ...sib, position: pos, updatedAt: now, updatedBy: uid };
+            await this.idb.commitAtomicWithOutbox('workspaces', updatedSib, {
+              operationId: crypto.randomUUID(),
+              deviceId: device.deviceId,
+              ownerUid: uid,
+              entityType: 'workspace',
+              entityId: updatedSib.id,
+              operation: 'update',
+              baseRevision: null,
+              payload: { ...updatedSib },
+              createdAt: now,
+              updatedAt: now,
+              status: 'pending',
+            });
+            updatedMap.set(updatedSib.id, updatedSib);
+          }
+        }
+      }
+    }
+
+    const moved: Workspace = {
+      ...current,
+      position: nextPosition ?? generateNextPosition(siblings.map((w) => w.position)),
+      updatedAt: now,
+      updatedBy: uid,
+    };
+    await this.idb.commitAtomicWithOutbox('workspaces', moved, {
+      operationId: crypto.randomUUID(),
+      deviceId: device.deviceId,
+      ownerUid: uid,
+      entityType: 'workspace',
+      entityId: moved.id,
+      operation: 'update',
+      baseRevision: null,
+      payload: { ...moved },
+      createdAt: now,
+      updatedAt: now,
+      status: 'pending',
+    });
+    updatedMap.set(moved.id, moved);
+
+    this._workspaces.update((list) => list.map((w) => updatedMap.get(w.id) ?? w));
+    await this.sync.refreshState();
+  }
+
   async duplicatePage(pageId: string): Promise<PageWithContent> {
     const source = await this.loadPageWithContent(pageId);
     if (!source) throw new Error('Página no encontrada.');
