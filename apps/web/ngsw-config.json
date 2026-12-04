@@ -18,6 +18,7 @@
           "/favicon.svg",
           "/index.html",
           "/manifest.webmanifest",
+          "/icons/*.png",
           "/*.css",
           "/*.js"
         ]
