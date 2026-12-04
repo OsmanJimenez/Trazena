@@ -4,6 +4,7 @@ import {
   DestroyRef,
   OnInit,
   computed,
+  effect,
   inject,
   signal,
 } from '@angular/core';
@@ -1172,6 +1173,15 @@ export class AppShellComponent implements OnInit {
         takeUntilDestroyed(),
       )
       .subscribe((e) => this.syncSelectedOrgFromUrl(e.urlAfterRedirects));
+
+    // Keep selectedOrgId aligned with activeOrganizations after sync/reconciliation
+    effect(() => {
+      const orgs = this.store.activeOrganizations();
+      const current = this.selectedOrgId();
+      if (orgs.length > 0 && (!current || !orgs.some((o) => o.id === current))) {
+        this.selectedOrgId.set(orgs[0].id);
+      }
+    });
   }
 
   async ngOnInit(): Promise<void> {

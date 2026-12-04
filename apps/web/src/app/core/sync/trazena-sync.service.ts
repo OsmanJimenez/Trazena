@@ -46,6 +46,8 @@ const ENTITY_ORDER: Record<LocalMutation['entityType'], number> = {
   page_review: 12,
 };
 
+const SYNC_RECONCILE_META_KEY = 'trazena_sync_reconciled_v1';
+
 /**
  * Trazena Sync — Dedicated manual bidirectional incremental sync engine.
  * Completely independent from editor autosave and PWA app updates.
@@ -391,14 +393,25 @@ export class TrazenaSyncService {
         }
       }
 
-      // 3. Incremental pull from checkpoint cursor
+      // 3. Incremental pull from checkpoint cursor (with one-time authoritative reconciliation
+      //    so stale/duplicated local orgs, workspaces, or seeded pages are cleanly pruned).
       this._phaseLabel.set('Descargando novedades incrementales…');
       let cp = await this.idb.getCheckpoint(uid, device.deviceId);
-      let cursor = cp.lastAppliedSequence;
+      const reconcileMarker = await this.idb.getByKey<{ key: string; value: boolean }>(
+        'meta',
+        `${SYNC_RECONCILE_META_KEY}:${uid}`,
+      );
+      let cursor = reconcileMarker?.value ? cp.lastAppliedSequence : 0;
       let hasMore = true;
       let safetyLoops = 0;
 
       const remainingOutbox = await this.idb.getOutbox(uid);
+      const dirtyOrgIds = new Set(
+        remainingOutbox.filter((m) => m.entityType === 'organization').map((m) => m.entityId),
+      );
+      const dirtyWsIds = new Set(
+        remainingOutbox.filter((m) => m.entityType === 'workspace').map((m) => m.entityId),
+      );
       const dirtyPageIds = new Set(
         remainingOutbox.filter((m) => m.entityType === 'page').map((m) => m.entityId),
       );
@@ -412,22 +425,24 @@ export class TrazenaSyncService {
         );
 
         for (const org of pullRes.organizations) {
+          if (dirtyOrgIds.has(org.id)) continue;
           await this.idb.put('organizations', org);
           downloaded.push({
             entityType: 'organization',
             entityId: org.id,
             label: org.name,
-            action: 'Actualizada',
+            action: org.status === 'deleted' ? 'Eliminada' : 'Actualizada',
           });
         }
 
         for (const ws of pullRes.workspaces) {
+          if (dirtyWsIds.has(ws.id)) continue;
           await this.idb.put('workspaces', ws);
           downloaded.push({
             entityType: 'workspace',
             entityId: ws.id,
             label: ws.name,
-            action: 'Actualizado',
+            action: ws.status === 'deleted' ? 'Eliminado' : 'Actualizado',
           });
         }
 
@@ -444,6 +459,42 @@ export class TrazenaSyncService {
             entityId: meta.id,
             label: meta.title,
             action: meta.status === 'deleted' ? 'Eliminada' : 'Actualizada',
+          });
+        }
+
+        // Authoritative reconciliation on full resync: prune stale/duplicated local records
+        // that do not exist in the remote snapshot and have no pending local outbox changes.
+        if (pullRes.requiresFullResync) {
+          const remoteOrgIds = new Set(pullRes.organizations.map((o) => o.id));
+          const remoteWsIds = new Set(pullRes.workspaces.map((w) => w.id));
+          const remotePageIds = new Set(pullRes.pages.map((p) => p.id));
+
+          const [localOrgs, localWss, localPages] = await Promise.all([
+            this.idb.getAll<import('@trazena/shared').Organization>('organizations'),
+            this.idb.getAll<import('@trazena/shared').Workspace>('workspaces'),
+            this.idb.getAll<import('@trazena/shared').Page>('pages'),
+          ]);
+
+          for (const localOrg of localOrgs) {
+            if (!remoteOrgIds.has(localOrg.id) && !dirtyOrgIds.has(localOrg.id)) {
+              await this.idb.delete('organizations', localOrg.id);
+            }
+          }
+          for (const localWs of localWss) {
+            if (!remoteWsIds.has(localWs.id) && !dirtyWsIds.has(localWs.id)) {
+              await this.idb.delete('workspaces', localWs.id);
+            }
+          }
+          for (const localPage of localPages) {
+            if (!remotePageIds.has(localPage.id) && !dirtyPageIds.has(localPage.id)) {
+              await this.idb.delete('pages', localPage.id);
+              await this.idb.delete('page_contents', localPage.id);
+            }
+          }
+
+          await this.idb.put('meta', {
+            key: `${SYNC_RECONCILE_META_KEY}:${uid}`,
+            value: true,
           });
         }
 
