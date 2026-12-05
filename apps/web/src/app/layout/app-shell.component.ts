@@ -472,6 +472,15 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
             <trz-split-pane-preview />
           }
         </div>
+
+        <footer class="app-footer">
+          <span>
+            © {{ currentYear }} Trazena · Desarrollado por
+            <a href="https://osmanjimenez.dev" target="_blank" rel="noopener noreferrer">
+              Osman Jiménez
+            </a>
+          </span>
+        </footer>
       </div>
     </div>
   `,
@@ -1077,11 +1086,33 @@ import { WorkspaceTabsBarComponent } from '../features/workspace/workspace-tabs-
         padding: 0.3rem 0.48rem !important;
       }
     }
+
+    .app-footer {
+      flex-shrink: 0;
+      border-top: 1px solid var(--trz-border);
+      background: var(--trz-bg-sidebar);
+      padding: 0.38rem 1rem;
+      text-align: center;
+      font-size: 0.74rem;
+      color: var(--trz-text-subtle);
+
+      a {
+        color: var(--trz-text-muted);
+        font-weight: 600;
+        text-decoration: none;
+
+        &:hover {
+          color: var(--trz-accent);
+          text-decoration: underline;
+        }
+      }
+    }
   `,
 })
 export class AppShellComponent implements OnInit {
   protected readonly store = inject(KnowledgeStore);
   protected readonly meta = inject(KnowledgeMetaService);
+  protected readonly currentYear = new Date().getFullYear();
   protected readonly tabs = inject(WorkspaceTabsService);
   protected readonly reminders = inject(RemindersService);
   private readonly daily = inject(DailyNotesService);

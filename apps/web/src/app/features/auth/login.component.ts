@@ -81,13 +81,21 @@ import { AuthService } from '../../core/auth/auth.service';
           </div>
         </div>
       </atr-card>
+
+      <footer class="auth-credit">
+        © {{ currentYear }} Trazena · Desarrollado por
+        <a href="https://osmanjimenez.dev" target="_blank" rel="noopener noreferrer">Osman Jiménez</a>
+      </footer>
     </main>
   `,
   styles: `
     .auth-page {
       min-height: 100dvh;
-      display: grid;
-      place-items: center;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      gap: 1rem;
       padding: 1.5rem 1rem;
       background:
         radial-gradient(600px circle at 50% 0%, var(--trz-accent-soft), transparent 65%),
@@ -221,12 +229,30 @@ import { AuthService } from '../../core/auth/auth.service';
       color: var(--trz-text-subtle);
       font-size: 0.76rem;
     }
+
+    .auth-credit {
+      font-size: 0.78rem;
+      color: var(--trz-text-subtle);
+      text-align: center;
+
+      a {
+        color: var(--trz-text-muted);
+        font-weight: 600;
+        text-decoration: none;
+
+        &:hover {
+          color: var(--trz-accent);
+          text-decoration: underline;
+        }
+      }
+    }
   `,
 })
 export class LoginComponent {
   protected readonly auth = inject(AuthService);
   private readonly router = inject(Router);
   private readonly route = inject(ActivatedRoute);
+  protected readonly currentYear = new Date().getFullYear();
 
   protected email = '';
   protected password = '';
