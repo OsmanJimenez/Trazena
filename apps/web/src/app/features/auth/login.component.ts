@@ -84,7 +84,7 @@ import { AuthService } from '../../core/auth/auth.service';
 
       <footer class="auth-credit">
         © {{ currentYear }} Trazena · Desarrollado por
-        <a href="https://osmanjimenez.dev" target="_blank" rel="noopener noreferrer">Osman Jiménez</a>
+        <a href="https://osmanjimenez.dev" target="_blank" rel="noopener noreferrer">Osman Jimenez</a>
       </footer>
     </main>
   `,
