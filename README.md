@@ -132,5 +132,5 @@ Consulta las guías y documentos técnicos en [`docs/`](docs/).
 
 ## Autor
 
-**Osman Armando Jimenez Cortes**  
+**Osman Jimenez**  
 [Portafolio](https://osmanjimenez.com/) · [GitHub](https://github.com/OsmanJimenez)
