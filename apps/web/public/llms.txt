@@ -1,0 +1,19 @@
+# Trazena
+
+> Base de conocimiento jerárquica local-first para organizar organizaciones, espacios de trabajo y árboles de páginas. Permite editar Markdown enriquecido, buscar información, crear notas diarias y exportar documentos.
+
+La aplicación utiliza TipTap para tablas, listas, código, diagramas Mermaid y fórmulas KaTeX. IndexedDB conserva documentos localmente; la sincronización remota es opcional. Las páginas pertenecen a una jerarquía con identidad estable y prevención de ciclos.
+
+## Aplicación y documentación
+
+- [Abrir Trazena](https://osmanjimenez.github.io/Trazena/): Aplicación web y PWA.
+- [README](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/README.md): Capacidades, arquitectura y puesta en marcha.
+- [Arquitectura de información](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/docs/product/information-architecture.md): Organización de espacios, páginas y navegación.
+- [Persistencia local](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/docs/local-persistence.md): Modelo de almacenamiento local y funcionamiento de la persistencia.
+- [Búsqueda de conocimiento](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/docs/knowledge-search.md): Indexación y búsqueda de contenidos.
+- [Formatos de exportación](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/docs/export-formats.md): Formatos portables y alcance de la exportación.
+- [Historial de páginas](https://raw.githubusercontent.com/OsmanJimenez/Trazena/main/docs/page-history.md): Versionado y recuperación de páginas.
+
+## Optional
+
+- [Repositorio](https://github.com/OsmanJimenez/Trazena): Código y documentación técnica del proyecto.
